@@ -3058,10 +3058,20 @@ const StringingApp = ({ sport, uid }) => {
             {viewMode==='strings' && (
                 <div style={{padding:'0 12px 80px'}}>
                     <div style={{fontSize:'16px',fontWeight:800,color:'#111',padding:'12px 0 8px'}}>🎯 스트링 관리</div>
-                    <button onClick={()=>{setShowAddModal(true);setModalStringName('');setModalStringPrice('');}}
-                        style={{width:'100%',padding:'13px',background:'#EAB308',color:'#fff',borderRadius:'13px',border:'none',fontWeight:800,fontSize:'14px',cursor:'pointer',marginBottom:'10px',boxShadow:'0 4px 12px rgba(234,179,8,0.3)'}}>
-                        ➕ 새 스트링 추가
-                    </button>
+                    {!adminUnlocked ? (
+                        <div style={{padding:'14px',background:'#F8FAFC',border:'1px solid #E2E8F0',borderRadius:'12px',marginBottom:'10px'}}>
+                            <div style={{fontSize:'13px',fontWeight:700,color:'#475569',marginBottom:'8px'}}>🔒 스트링 추가·수정·삭제는 관리자 전용입니다.</div>
+                            <button onClick={()=>{setShowAdminModal(true);setAdminPinInput('');setAdminPinError('');}}
+                                style={{width:'100%',padding:'11px',background:'#111827',color:'#fff',borderRadius:'10px',border:'none',fontWeight:800,fontSize:'13px',cursor:'pointer'}}>
+                                🔓 관리자 잠금 해제
+                            </button>
+                        </div>
+                    ) : (
+                        <button onClick={()=>{setShowAddModal(true);setModalStringName('');setModalStringPrice('');}}
+                            style={{width:'100%',padding:'13px',background:'#EAB308',color:'#fff',borderRadius:'13px',border:'none',fontWeight:800,fontSize:'14px',cursor:'pointer',marginBottom:'10px',boxShadow:'0 4px 12px rgba(234,179,8,0.3)'}}>
+                            ➕ 새 스트링 추가
+                        </button>
+                    )}
                     <div className="stat-card">
                         <div className="section-header">
                             <span className="section-title">🎯 스트링 목록</span>
@@ -3089,12 +3099,14 @@ const StringingApp = ({ sport, uid }) => {
                                             <div style={{fontSize:'14px',fontWeight:700,color:'#111'}}>{name}</div>
                                             <div style={{fontSize:'12px',color:'#9E9E9E',marginTop:'2px',fontWeight:600}}>{price.toLocaleString()}원</div>
                                         </div>
-                                        <div style={{display:'flex',gap:'4px'}}>
-                                            <button onClick={()=>{setEditingStringKey(name);setEditStringName(name);setEditStringPrice(price.toString());}}
-                                                style={{width:'36px',height:'36px',background:'#EFF6FF',border:'none',borderRadius:'9px',cursor:'pointer',fontSize:'15px'}}>✏️</button>
-                                            <button onClick={()=>handleDeleteString(name)}
-                                                style={{width:'36px',height:'36px',background:'#FFF1F2',border:'none',borderRadius:'9px',cursor:'pointer',fontSize:'15px'}}>🗑️</button>
-                                        </div>
+                                        {adminUnlocked && (
+                                            <div style={{display:'flex',gap:'4px'}}>
+                                                <button onClick={()=>{setEditingStringKey(name);setEditStringName(name);setEditStringPrice(price.toString());}}
+                                                    style={{width:'36px',height:'36px',background:'#EFF6FF',border:'none',borderRadius:'9px',cursor:'pointer',fontSize:'15px'}}>✏️</button>
+                                                <button onClick={()=>handleDeleteString(name)}
+                                                    style={{width:'36px',height:'36px',background:'#FFF1F2',border:'none',borderRadius:'9px',cursor:'pointer',fontSize:'15px'}}>🗑️</button>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -3106,7 +3118,7 @@ const StringingApp = ({ sport, uid }) => {
                         <div className="section-header">
                             <span className="section-title">🔒 원가 관리 (관리자 전용)</span>
                             {adminUnlocked
-                                ? <button onClick={()=>setAdminUnlocked(false)} style={{padding:'4px 12px',background:'#E5E7EB',color:'#616161',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔒 잠금</button>
+                                ? <button onClick={()=>{setAdminUnlocked(false);setEditingStringKey(null);}} style={{padding:'4px 12px',background:'#E5E7EB',color:'#616161',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔒 잠금</button>
                                 : <button onClick={()=>{setShowAdminModal(true);setAdminPinInput('');setAdminPinError('');}} style={{padding:'4px 12px',background:'#111',color:'#fff',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔓 열기</button>
                             }
                         </div>
