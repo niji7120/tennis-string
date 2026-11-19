@@ -3419,6 +3419,12 @@ const StringingApp = ({ sport, uid }) => {
                     <div className="nav-icon" style={viewMode==='coupons'?{background:'linear-gradient(135deg,#be185d,#EC4899)',boxShadow:'0 4px 12px rgba(236,72,153,0.4)'}:{}}>🎫</div>
                     <span className="nav-label" style={viewMode==='coupons'?{color:'#be185d'}:{}}>쿠폰</span>
                 </button>
+                {/* 스트링 관리 */}
+                <button className={`nav-item ${viewMode==='strings'?'active-teal':''}`}
+                    onClick={()=>{setViewMode('strings');setShowForm(false);}}>
+                    <div className="nav-icon" style={viewMode==='strings'?{background:'linear-gradient(135deg,#0F766E,#0D9488)',boxShadow:'0 4px 12px rgba(13,148,136,0.4)'}:{}}>🎯</div>
+                    <span className="nav-label" style={viewMode==='strings'?{color:'#0F766E'}:{}}>스트링</span>
+                </button>
                 {/* 설정 */}
                 <button className={`nav-item ${viewMode==='settings'?'active-yellow':''}`}
                     onClick={()=>{setViewMode('settings');setShowForm(false);}}>
