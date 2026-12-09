@@ -338,7 +338,7 @@
         .form-input:focus { border-color: var(--green); background: #fff; box-shadow: 0 0 0 3px rgba(34,197,94,0.1); }
         .form-input-blue:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(59,130,246,0.1); }
         .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-        .form-group { margin-bottom: 10px; position: relative; }
+        .form-group { margin-bottom: 10px; position: relative; scroll-margin-top: 90px; }
         .form-section-title {
             font-size: 11px; font-weight: 800; color: #bbb;
             text-transform: uppercase; letter-spacing: 1px;
@@ -976,6 +976,9 @@ const HelpSection = () => {
     );
 };
 
+// 서비스 기본 원가 (그립 900/1400, 주차권 1000)
+const defaultSvcCost = (type, shop) => type==='grip900'?900 : type==='grip1400'?1400 : type==='grip'?(shop?1400:900) : type==='parking'?1000 : 0;
+
 const StringingApp = ({ sport, uid }) => {
     const config = SPORTS_CONFIG[sport];
     const color = config.color;
@@ -1012,6 +1015,20 @@ const StringingApp = ({ sport, uid }) => {
     const [bulkResult, setBulkResult] = useState(null);
     const [showStringDropdown, setShowStringDropdown] = useState(false);
     const [showHybridDropdown, setShowHybridDropdown] = useState(false);
+    // 키보드가 올라와도 보이는 화면 높이 추적 (스트링 목록 높이 조절용)
+    const [vvh, setVvh] = useState(window.visualViewport ? window.visualViewport.height : window.innerHeight);
+    useEffect(()=>{
+        const vv = window.visualViewport;
+        if (!vv) return;
+        const onR = ()=>setVvh(vv.height);
+        vv.addEventListener('resize', onR);
+        return ()=>vv.removeEventListener('resize', onR);
+    },[]);
+    // 스트링 입력칸을 누르면 화면 위쪽으로 올려서 목록이 보이게
+    const scrollFieldToTop = (e) => {
+        const el = e.target.closest('.form-group') || e.target;
+        setTimeout(()=>{ try{ el.scrollIntoView({behavior:'smooth', block:'start'}); }catch(err){} }, 350);
+    };
     const [showNameDropdown, setShowNameDropdown] = useState(false);
     const [showRacketDropdown, setShowRacketDropdown] = useState(false);
     const [extraWorks, setExtraWorks] = useState([]);
@@ -1062,8 +1079,10 @@ const StringingApp = ({ sport, uid }) => {
         serviceType: 'none', // 'grip900' | 'grip1400' | 'parking' | 'custom' | 'none'
         serviceCustomAmount: '',
         serviceCustomName: '',
+        serviceCost: '',
     });
     const [formData, setFormData] = useState(makeEmptyForm());
+    const [pendingRackets, setPendingRackets] = useState([]); // 담아둔 라켓들 (한 고객 여러 자루)
 
     // ── 저장 상태 토스트 ────────────────────────
     const showSaveStatus = (status) => {
@@ -1453,21 +1472,62 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     // ── CRUD ───────────────────────────────────
+    // 라켓 1자루에 해당하는 항목만 뽑기
+    const pickRacketFields = (fd) => ({
+        racket: fd.racket, pattern: fd.pattern, stringType: fd.stringType, stringPrice: fd.stringPrice,
+        labor: fd.labor, quantity: fd.quantity, tension: fd.tension,
+        isHybrid: fd.isHybrid, hybridString2: fd.hybridString2, hybridPrice2: fd.hybridPrice2,
+    });
+
+    // 이 라켓을 목록에 담고 다음 라켓 입력칸 비우기
+    const addRacketToList = () => {
+        if (!formData.racket.trim() || !formData.stringType.trim() || formData.stringPrice==='') {
+            showAlert('라켓명, 스트링, 스트링 가격을 먼저 입력해주세요.'); return;
+        }
+        if (formData.isHybrid && (!formData.hybridString2.trim() || formData.hybridPrice2==='')) {
+            showAlert('두번째 스트링과 가격을 입력해주세요.'); return;
+        }
+        setPendingRackets(prev=>[...prev, {...pickRacketFields(formData), amount: calcTotal(formData, [])}]);
+        setFormData(prev=>({...prev, racket:'', pattern:config.patterns[0], stringType:'', stringPrice:'',
+            quantity:1, tension:'', isHybrid:false, hybridString2:'', hybridPrice2:''}));
+        setTimeout(()=>{ const el=document.getElementById('racket-block'); if(el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 100);
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const finalTotal = calcTotalWithCoupon();
         const existingRec = editingId ? records.find(r=>r.fbKey===editingId) : null;
-        const rec = {
-            ...formData,
-            fbKey: existingRec?.fbKey || null,
-            id: existingRec?.id || null,
-            extraWorks: extraWorks.filter(w=>w.name.trim()),
-            total: finalTotal,
-            couponCode: appliedCoupon ? appliedCoupon.code : (existingRec?.couponCode || ''),
-            couponDiscount: appliedCoupon ? appliedCoupon.discount : (existingRec?.couponDiscount || 0),
-            createdAt: existingRec?.createdAt || Date.now(),
-        };
-        await saveRecord(rec);
+        const cleanExtras = extraWorks.filter(w=>w.name.trim());
+        const list = editingId
+            ? [pickRacketFields(formData)]
+            : [...pendingRackets.map(({amount, ...rest})=>rest), pickRacketFields(formData)];
+        const discount = appliedCoupon ? (parseFloat(appliedCoupon.discount)||0) : 0;
+        // 서비스 원가 (자루당). 비워두면 기본값
+        const svcCostVal = formData.serviceType==='none' ? ''
+            : (formData.serviceCost!=='' ? String(formData.serviceCost)
+            : String(defaultSvcCost(formData.serviceType, (parseFloat(formData.stringPrice)||0)>0)));
+        const baseTime = existingRec?.createdAt || Date.now();
+        for (let i=0; i<list.length; i++) {
+            const first = i===0;
+            const base = {...formData, ...list[i]};
+            const works = first ? cleanExtras : [];       // 추가작업·쿠폰은 첫 자루에만
+            const rawTotal = calcTotal(base, works);
+            const total = first ? Math.max(0, rawTotal - discount) : rawTotal;
+            const svcType = (!first && formData.serviceType==='parking') ? 'none' : formData.serviceType; // 주차권은 1회만
+            const rec = {
+                ...base,
+                serviceType: svcType,
+                serviceCost: svcType==='none' ? '' : svcCostVal,
+                serviceCustomAmount: svcType==='custom' ? svcCostVal : (formData.serviceCustomAmount||''),
+                fbKey: first ? (existingRec?.fbKey || null) : null,
+                id: first ? (existingRec?.id || null) : null,
+                extraWorks: works,
+                total,
+                couponCode: first ? (appliedCoupon ? appliedCoupon.code : (existingRec?.couponCode || '')) : '',
+                couponDiscount: first ? (appliedCoupon ? appliedCoupon.discount : (existingRec?.couponDiscount || 0)) : 0,
+                createdAt: baseTime + i,
+            };
+            await saveRecord(rec);
+        }
 
         // 쿠폰 사용 처리 (신규 등록일 때만)
         if (appliedCoupon && !editingId) {
@@ -1481,6 +1541,7 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     const resetForm = () => {
+        setPendingRackets([]);
         const name = formData.name;
         setFormData({...makeEmptyForm(), name});
         setShowForm(false);
@@ -1504,7 +1565,11 @@ const StringingApp = ({ sport, uid }) => {
             serviceType: rec.serviceType||'none',
             serviceCustomAmount: rec.serviceCustomAmount||'',
             serviceCustomName: rec.serviceCustomName||'',
+            serviceCost: (rec.serviceCost!==undefined && rec.serviceCost!=='') ? String(rec.serviceCost)
+                : (rec.serviceType==='custom' ? (rec.serviceCustomAmount||'')
+                : (rec.serviceType && rec.serviceType!=='none' ? String(defaultSvcCost(rec.serviceType, (parseFloat(rec.stringPrice)||0)>0)) : '')),
         });
+        setPendingRackets([]);
         const ew = rec.extraWorks || [];
         setExtraWorks(ew);
         setShowExtraSection(ew.length>0);
@@ -1527,6 +1592,10 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     // ── 드롭다운 핸들러 ─────────────────────────
+    // 스트링 이름으로 최신 가격 찾기 (없으면 기존 값 유지)
+    const getLatestPrice = (name, fallback) => {
+        return Object.prototype.hasOwnProperty.call(stringPrices, name) ? String(stringPrices[name]||0) : (fallback||'');
+    };
     const handleStringSelect = (name, isSecond=false) => {
         const price = (stringPrices[name]||0).toString();
         if (isSecond) { setFormData(prev=>({...prev, hybridString2:name, hybridPrice2:price})); setShowHybridDropdown(false); }
@@ -1539,13 +1608,14 @@ const StringingApp = ({ sport, uid }) => {
             setFormData({
                 date: getTodayKST(), name,
                 racket: last.racket, pattern: last.pattern,
-                stringType: last.stringType, stringPrice: last.stringPrice,
+                stringType: last.stringType, stringPrice: getLatestPrice(last.stringType, last.stringPrice),
                 labor: last.labor, quantity: last.quantity,
                 tension: '',
                 isHybrid: last.isHybrid||false,
                 hybridString2: last.hybridString2||'',
-                hybridPrice2: last.hybridPrice2||'',
+                hybridPrice2: last.hybridString2 ? getLatestPrice(last.hybridString2, last.hybridPrice2||'') : (last.hybridPrice2||''),
                 phone: last.phone||'',
+                serviceType: 'none', serviceCost: '', serviceCustomAmount: '', serviceCustomName: '',
             });
         } else {
             setFormData(prev=>({...prev, name}));
@@ -1561,8 +1631,10 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     const handleStringChange = (val, isSecond=false) => {
-        if (isSecond) { setFormData(prev=>({...prev, hybridString2:val})); setShowHybridDropdown(val.length>0); }
-        else { setFormData(prev=>({...prev, stringType:val})); setShowStringDropdown(val.length>0); }
+        const exact = Object.prototype.hasOwnProperty.call(stringPrices, val);
+        const px = exact ? String(stringPrices[val]||0) : null;
+        if (isSecond) { setFormData(prev=>({...prev, hybridString2:val, ...(exact?{hybridPrice2:px}:{})})); setShowHybridDropdown(true); }
+        else { setFormData(prev=>({...prev, stringType:val, ...(exact?{stringPrice:px}:{})})); setShowStringDropdown(true); }
     };
 
     const handleAddModal = async () => {
@@ -1784,10 +1856,19 @@ const StringingApp = ({ sport, uid }) => {
             map[r.name].totalAmount += (r.total||0);
         });
         return Object.values(map).map(c => ({
-            ...c, visitCount: c.visits.length,
+            ...c, visitCount: new Set(c.visits.map(v=>v.date)).size,
             lastVisit: [...c.visits].sort((a,b)=>b.date.localeCompare(a.date))[0],
-            yearlyVisits: c.visits.filter(v=>new Date(v.date)>=new Date(new Date().setFullYear(new Date().getFullYear()-1))).length,
+            yearlyVisits: new Set(c.visits.filter(v=>new Date(v.date)>=new Date(new Date().setFullYear(new Date().getFullYear()-1))).map(v=>v.date)).size,
         })).sort((a,b)=>b.lastVisit.date.localeCompare(a.lastVisit.date));
+    };
+
+    // 서비스 원가 계산 (새 기록: 자루당 원가 × 수량, 주차권은 1회 / 예전 기록: 기존 방식)
+    const getSvcCost = (r, qty, sp) => {
+        if (!r.serviceType || r.serviceType==='none') return 0;
+        if (r.serviceCost!==undefined && r.serviceCost!=='' && r.serviceCost!==null)
+            return (parseFloat(r.serviceCost)||0) * (r.serviceType==='parking' ? 1 : qty);
+        if (r.serviceType==='custom') return parseFloat(r.serviceCustomAmount)||0;
+        return defaultSvcCost(r.serviceType, sp>0);
     };
 
     const getMonthlyStats = () => {
@@ -1814,13 +1895,10 @@ const StringingApp = ({ sport, uid }) => {
             // 원가 계산
             const cost1 = stringCosts[r.stringType] || 0;
             const cost2 = r.isHybrid && r.hybridString2 ? (stringCosts[r.hybridString2] || 0) : 0;
-            const isShopString = sp > 0;
-            const svcCost = r.serviceType === 'grip900' ? 900
-                          : r.serviceType === 'grip1400' ? 1400
-                          : r.serviceType === 'grip' ? (isShopString ? 1400 : 900)
-                          : r.serviceType === 'parking' ? 1000
-                          : r.serviceType === 'custom' ? (parseFloat(r.serviceCustomAmount)||0) : 0;
-            map[m].costTotal += (cost1 + cost2) * qty + svcCost;
+            const svcCostX = getSvcCost(r, qty, sp);
+            map[m].costTotal += (cost1 + cost2) * qty + svcCostX;
+            map[m].stringCostTotal = (map[m].stringCostTotal||0) + (cost1 + cost2) * qty;
+            map[m].svcCostTotal = (map[m].svcCostTotal||0) + svcCostX;
         });
         // 용품 판매 통계 합산
         productSales.forEach(p => {
@@ -1858,13 +1936,10 @@ const StringingApp = ({ sport, uid }) => {
             map[y].couponTotal += couponDisc;
             const cost1 = stringCosts[r.stringType] || 0;
             const cost2 = r.isHybrid && r.hybridString2 ? (stringCosts[r.hybridString2] || 0) : 0;
-            const isShopStringY = sp > 0;
-            const svcCostY = r.serviceType === 'grip900' ? 900
-                           : r.serviceType === 'grip1400' ? 1400
-                           : r.serviceType === 'grip' ? (isShopStringY ? 1400 : 900)
-                           : r.serviceType === 'parking' ? 1000
-                           : r.serviceType === 'custom' ? (parseFloat(r.serviceCustomAmount)||0) : 0;
-            map[y].costTotal += (cost1 + cost2) * qty + svcCostY;
+            const svcCostX = getSvcCost(r, qty, sp);
+            map[y].costTotal += (cost1 + cost2) * qty + svcCostX;
+            map[y].stringCostTotal = (map[y].stringCostTotal||0) + (cost1 + cost2) * qty;
+            map[y].svcCostTotal = (map[y].svcCostTotal||0) + svcCostX;
         });
         productSales.forEach(p => {
             const y = p.date.substring(0,4);
@@ -1890,7 +1965,8 @@ const StringingApp = ({ sport, uid }) => {
 
     // ── 스트링 드롭다운 컴포넌트 ────────────────
     const StringDropdown = ({ strings, onSelect }) => (
-        <div className="dropdown-list" onMouseDown={e=>e.preventDefault()}>
+        <div className="dropdown-list" onMouseDown={e=>e.preventDefault()}
+            style={{maxHeight: Math.max(150, Math.min(300, vvh - 190))}}>
             {strings.map(s=>(
                 <button key={s} type="button" onClick={()=>onSelect(s)} className="dropdown-item"
                     style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
@@ -2204,6 +2280,22 @@ const StringingApp = ({ sport, uid }) => {
             {showForm && viewMode==='customers' && (
                 <div className="form-card" style={{margin:'0 12px 10px'}}>
                     <div className="form-title">{editingId?'✏️ 작업 수정':'➕ 새 작업 등록'}</div>
+                    {!editingId && pendingRackets.length>0 && (
+                        <div style={{background:'#F0FDF4',border:'1.5px solid #BBF7D0',borderRadius:'12px',padding:'10px 12px',marginBottom:'10px'}}>
+                            <div style={{fontSize:'12px',fontWeight:800,color:'#15803D',marginBottom:'4px'}}>📋 담아둔 라켓 {pendingRackets.length}자루</div>
+                            {pendingRackets.map((p,i)=>(
+                                <div key={i} style={{display:'flex',alignItems:'center',gap:'6px',padding:'6px 0',borderTop:i?'1px solid #DCFCE7':'none'}}>
+                                    <div style={{flex:1,minWidth:0}}>
+                                        <div style={{fontSize:'12px',fontWeight:700,color:'#111',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{p.racket}{parseInt(p.quantity)>1?` x${p.quantity}`:''}</div>
+                                        <div style={{fontSize:'11px',color:'#757575'}}>{p.stringType}{p.isHybrid&&p.hybridString2?` + ${p.hybridString2}`:''}</div>
+                                    </div>
+                                    <span style={{fontSize:'12px',fontWeight:700,color:'#15803D'}}>{(p.amount||0).toLocaleString()}원</span>
+                                    <button type="button" onClick={()=>setPendingRackets(pendingRackets.filter((_,j)=>j!==i))}
+                                        style={{padding:'6px',color:'#EF4444',background:'none',border:'none',cursor:'pointer',fontSize:'14px',fontWeight:700}}>✕</button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                     <form onSubmit={handleSubmit}>
                         {/* 날짜 / 고객명 */}
                         <div className="form-grid-2">
@@ -2241,7 +2333,7 @@ const StringingApp = ({ sport, uid }) => {
                         </div>
 
                         {/* 라켓명 / 패턴 */}
-                        <div className="form-grid-2">
+                        <div className="form-grid-2" id="racket-block">
                             <div className="form-group" style={{marginBottom:0}}>
                                 <label className="form-label">{config.racketLabel}</label>
                                 <input type="text" value={formData.racket}
@@ -2274,7 +2366,7 @@ const StringingApp = ({ sport, uid }) => {
                                 <label className="form-label">스트링 종류</label>
                                 <input type="text" value={formData.stringType}
                                     onChange={e=>handleStringChange(e.target.value)}
-                                    onFocus={()=>setShowStringDropdown(true)}
+                                    onFocus={(e)=>{setShowStringDropdown(true); scrollFieldToTop(e);}}
                                     onBlur={()=>setTimeout(()=>setShowStringDropdown(false),300)}
                                     placeholder="스트링 선택"
                                     className="form-input" required/>
@@ -2301,7 +2393,7 @@ const StringingApp = ({ sport, uid }) => {
                                         <label className="form-label">두번째 스트링</label>
                                         <input type="text" value={formData.hybridString2}
                                             onChange={e=>handleStringChange(e.target.value,true)}
-                                            onFocus={()=>setShowHybridDropdown(true)}
+                                            onFocus={(e)=>{setShowHybridDropdown(true); scrollFieldToTop(e);}}
                                             onBlur={()=>setTimeout(()=>setShowHybridDropdown(false),300)}
                                             placeholder="스트링 선택"
                                             className="form-input" required={formData.isHybrid}/>
@@ -2316,6 +2408,7 @@ const StringingApp = ({ sport, uid }) => {
                             )}
                         </div>
 
+                        {(showStringDropdown||showHybridDropdown) && <div style={{height:'45vh'}}/>}
                         {/* 텐션 */}
                         <div className="form-group" style={{background:'#FEFCE8',border:'1.5px dashed #FDE047',borderRadius:'12px',padding:'10px 12px'}}>
                             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'6px'}}>
@@ -2344,6 +2437,13 @@ const StringingApp = ({ sport, uid }) => {
                             </div>
                         </div>
 
+                        {!editingId && (
+                            <button type="button" onClick={addRacketToList}
+                                style={{width:'100%',padding:'11px',marginBottom:'12px',background:'#ECFDF5',color:'#047857',border:'1.5px dashed #6EE7B7',borderRadius:'12px',fontWeight:800,fontSize:'13px',cursor:'pointer'}}>
+                                ➕ 이 라켓 담고, 다음 라켓 입력
+                            </button>
+                        )}
+
                         {/* 서비스 선택 */}
                         <div style={{marginBottom:'12px'}}>
                             <label className="form-label">🎁 서비스 제공</label>
@@ -2356,7 +2456,7 @@ const StringingApp = ({ sport, uid }) => {
                                     {val:'none', label:'없음', sub:''},
                                 ].map(opt=>(
                                     <button key={opt.val} type="button"
-                                        onClick={()=>setFormData(prev=>({...prev,serviceType:opt.val}))}
+                                        onClick={()=>setFormData(prev=>({...prev,serviceType:opt.val,serviceCost:(opt.val==='none'||opt.val==='custom')?'':String(defaultSvcCost(opt.val))}))}
                                         style={{
                                             flex:'1 1 calc(33% - 6px)', minWidth:'70px', padding:'8px 4px', borderRadius:'10px', border:'2px solid',
                                             borderColor: formData.serviceType===opt.val ? '#4F46E5' : '#E5E7EB',
@@ -2370,25 +2470,24 @@ const StringingApp = ({ sport, uid }) => {
                                     </button>
                                 ))}
                             </div>
-                            {formData.serviceType==='custom' && (
+                            {formData.serviceType && formData.serviceType!=='none' && (
                                 <div style={{marginTop:'8px',display:'flex',gap:'8px'}}>
-                                    <input
-                                        type="text"
-                                        placeholder="서비스명 (예: 엘보링)"
-                                        value={formData.serviceCustomName||''}
-                                        onChange={e=>setFormData(prev=>({...prev,serviceCustomName:e.target.value}))}
-                                        className="form-input"
-                                        style={{flex:2}}
-                                    />
-                                    <input
-                                        type="number"
-                                        placeholder="원가 (원)"
-                                        value={formData.serviceCustomAmount}
-                                        onChange={e=>setFormData(prev=>({...prev,serviceCustomAmount:e.target.value}))}
-                                        className="form-input"
-                                        style={{flex:1}}
-                                    />
+                                    {formData.serviceType==='custom' && (
+                                        <input type="text" placeholder="서비스명 (예: 엘보링)"
+                                            value={formData.serviceCustomName||''}
+                                            onChange={e=>setFormData(prev=>({...prev,serviceCustomName:e.target.value}))}
+                                            className="form-input" style={{flex:2}}/>
+                                    )}
+                                    <input type="number" placeholder="자루당 원가 (원)"
+                                        value={formData.serviceCost}
+                                        onChange={e=>setFormData(prev=>({...prev,serviceCost:e.target.value}))}
+                                        className="form-input" style={{flex:1}}/>
                                 </div>
+                            )}
+                            {formData.serviceType && formData.serviceType!=='none' && (
+                                <p style={{fontSize:'11px',color:'#9E9E9E',marginTop:'4px'}}>
+                                    {formData.serviceType==='parking' ? '🅿️ 주차권은 방문 1회만 원가에 들어가요' : '여러 자루면 자루마다 적용돼요 (원가 × 자루 수)'}
+                                </p>
                             )}
                         </div>
 
@@ -2465,9 +2564,9 @@ const StringingApp = ({ sport, uid }) => {
 
                         {/* 합계 */}
                         <div className={`total-box ${color==='blue'?'blue':''}`}>
-                            <span className="total-box-label">💰 예상 금액</span>
+                            <span className="total-box-label">💰 예상 금액{!editingId&&pendingRackets.length>0?` (${pendingRackets.length+1}자루)`:''}</span>
                             <div style={{textAlign:'right'}}>
-                                <div className="total-box-val">{calcTotalWithCoupon().toLocaleString()}원</div>
+                                <div className="total-box-val">{(calcTotalWithCoupon()+(editingId?0:pendingRackets.reduce((a,p)=>a+(p.amount||0),0))).toLocaleString()}원</div>
                                 {appliedCoupon && <div style={{fontSize:'11px',color:'#DB2777',fontWeight:600,marginTop:'2px'}}>🎫 -{parseInt(appliedCoupon.discount).toLocaleString()}원 쿠폰 적용</div>}
                             </div>
                         </div>
@@ -2476,7 +2575,7 @@ const StringingApp = ({ sport, uid }) => {
                             <button type="button" onClick={resetForm}
                                 style={{flex:1,padding:'13px',background:'#F0F0F0',color:'#616161',borderRadius:'13px',border:'none',fontWeight:700,fontSize:'14px',cursor:'pointer'}}>취소</button>
                             <button type="submit"
-                                className={`submit-btn ${color==='green'?'submit-btn-green':'submit-btn-blue'}`} style={{flex:1}}>{editingId?'✅ 수정 완료':'✅ 등록 완료'}</button>
+                                className={`submit-btn ${color==='green'?'submit-btn-green':'submit-btn-blue'}`} style={{flex:1}}>{editingId?'✅ 수정 완료':(pendingRackets.length>0?`✅ ${pendingRackets.length+1}자루 등록 완료`:'✅ 등록 완료')}</button>
                         </div>
                     </form>
                 </div>
@@ -2513,7 +2612,7 @@ const StringingApp = ({ sport, uid }) => {
                     {(()=>{
                         if (searchTerm) {
                             return displayRecords.map(r=>{
-                                const visitCount = records.filter(x=>x.name===r.name).length;
+                                const visitCount = new Set(records.filter(x=>x.name===r.name).map(x=>x.date)).size;
                                 return <RecordCard key={r.fbKey||r.id} r={r} visitCount={visitCount} records={records} color={color} statColor={statColor} handleEdit={handleEdit} handleDelete={handleDelete}/>;
                             });
                         }
@@ -2535,7 +2634,7 @@ const StringingApp = ({ sport, uid }) => {
                             const sorted = [...recs].sort((a,b)=>b.date.localeCompare(a.date));
                             const latest = sorted[0];
                             const history = sorted.slice(1);
-                            const visitCount = recs.length;
+                            const visitCount = new Set(recs.map(x=>x.date)).size;
                             const isOpen = expandedCustomers[name];
                             const daysSince = latest.date ? Math.floor((new Date()-new Date(latest.date))/(1000*60*60*24)) : 0;
                             const isVIP = visitCount >= 5;
@@ -2554,7 +2653,7 @@ const StringingApp = ({ sport, uid }) => {
                                                 {needsReplace && <span className="replace-alert">🔔 교체알림</span>}
                                             </div>
                                             <div style={{fontSize:'11px',color:'rgba(255,255,255,0.55)',marginTop:'3px',fontWeight:600}}>
-                                                방문 {visitCount}회 · 최근 {latest.date}
+                                                🎾 라켓 {recs.reduce((a,x)=>a+(parseInt(x.quantity)||0),0)}개 · 방문 {visitCount}회 · 최근 {latest.date}
                                                 {customerCycles[name] && <span style={{marginLeft:'6px',background:'rgba(251,191,36,0.25)',color:'#FCD34D',padding:'1px 7px',borderRadius:'12px',fontSize:'10px',fontWeight:800}}>⏱ {customerCycles[name]}일</span>}
                                             </div>
                                         </div>
@@ -2650,7 +2749,7 @@ const StringingApp = ({ sport, uid }) => {
                                                                 <div className="card-row"><span className="card-label">스트링</span><span style={{fontSize:'11px',color:'#111',fontWeight:600,flex:1}}>{r.stringType}{r.isHybrid&&r.hybridString2&&<span style={{color:'#7C3AED'}}> + {r.hybridString2}</span>}<span style={{color:'#bbb',marginLeft:'4px'}}>{parseInt(r.stringPrice||0).toLocaleString()}원</span></span></div>
                                                                 {r.tension && <div className="card-row"><span className="card-label">텐션</span><span className="tension-badge">⚡ {r.tension} lbs</span></div>}
                                                                 <div className="card-row"><span className="card-label">공임</span><span style={{fontSize:'11px',color:'#616161',fontWeight:600}}>{parseInt(r.labor||0).toLocaleString()}원</span><span style={{fontSize:'11px',color:'#bbb',marginLeft:'10px'}}>수량 {r.quantity}개</span></div>
-                                                                {r.serviceType && r.serviceType!=='none' && <div className="card-row" style={{marginBottom:0}}><span className="card-label">서비스</span><span style={{fontSize:'11px',color:'#4F46E5',fontWeight:600}}>{r.serviceType==='grip900'?'🎾 그립 900원':r.serviceType==='grip1400'?'🎾 그립 1,400원':r.serviceType==='grip'?'🎾 그립':r.serviceType==='parking'?'🅿️ 주차권 1시간':r.serviceType==='custom'?(r.serviceCustomName?`✏️ ${r.serviceCustomName} ${(r.serviceCustomAmount||'')}원`:`✏️ 직접입력 ${(r.serviceCustomAmount||'')}원`):''}</span></div>}
+                                                                {r.serviceType && r.serviceType!=='none' && <div className="card-row" style={{marginBottom:0}}><span className="card-label">서비스</span><span style={{fontSize:'11px',color:'#4F46E5',fontWeight:600}}>{r.serviceType==='grip900'?'🎾 그립 900원':r.serviceType==='grip1400'?'🎾 그립 1,400원':r.serviceType==='grip'?'🎾 그립':r.serviceType==='parking'?'🅿️ 주차권 1시간':r.serviceType==='custom'?(r.serviceCustomName?`✏️ ${r.serviceCustomName} ${(r.serviceCost||r.serviceCustomAmount||'')}원`:`✏️ 직접입력 ${(r.serviceCost||r.serviceCustomAmount||'')}원`):''}</span></div>}
                                                                 {r.couponCode && <div style={{fontSize:'11px',color:'#DB2777',fontWeight:600,marginTop:'4px'}}>🎫 -{parseInt(r.couponDiscount||0).toLocaleString()}원</div>}
                                                             </div>
                                                         </div>
@@ -2775,6 +2874,8 @@ const StringingApp = ({ sport, uid }) => {
                                 {adminUnlocked && (<>
                                     <div style={{borderTop:'1px dashed #E5E7EB',margin:'6px 0'}}/>
                                     <div className="stat-row"><span className="stat-row-label">🔒 원가 (스트링+서비스)</span><span className="stat-row-val" style={{color:'#9E9E9E'}}>{(stat.costTotal||0).toLocaleString()}원</span></div>
+                                    <div className="stat-row"><span className="stat-row-label" style={{paddingLeft:'14px',fontSize:'11px'}}>└ 스트링 원가</span><span className="stat-row-val" style={{color:'#9E9E9E',fontSize:'12px'}}>{(stat.stringCostTotal||0).toLocaleString()}원</span></div>
+                                    <div className="stat-row"><span className="stat-row-label" style={{paddingLeft:'14px',fontSize:'11px'}}>└ 서비스 원가 (그립·주차 등)</span><span className="stat-row-val" style={{color:'#9E9E9E',fontSize:'12px'}}>{(stat.svcCostTotal||0).toLocaleString()}원</span></div>
                                     {(stat.productCostTotal||0) > 0 && <div className="stat-row"><span className="stat-row-label">🔒 용품 원가</span><span className="stat-row-val" style={{color:'#9E9E9E'}}>{stat.productCostTotal.toLocaleString()}원</span></div>}
                                     <div className="stat-row"><span className="stat-row-label">💰 순이익 (매출-원가)</span><span className="stat-row-val" style={{color: stat.profit>=0?'#16A34A':'#DC2626', fontWeight:800}}>{(stat.profit||0).toLocaleString()}원</span></div>
                                 </>)}
@@ -2818,6 +2919,8 @@ const StringingApp = ({ sport, uid }) => {
                                 {adminUnlocked && (<>
                                     <div style={{borderTop:'1px dashed #E5E7EB',margin:'6px 0'}}/>
                                     <div className="stat-row"><span className="stat-row-label">🔒 원가 합계 (스트링+서비스)</span><span className="stat-row-val" style={{color:'#9E9E9E'}}>{(stat.costTotal||0).toLocaleString()}원</span></div>
+                                    <div className="stat-row"><span className="stat-row-label" style={{paddingLeft:'14px',fontSize:'11px'}}>└ 스트링 원가</span><span className="stat-row-val" style={{color:'#9E9E9E',fontSize:'12px'}}>{(stat.stringCostTotal||0).toLocaleString()}원</span></div>
+                                    <div className="stat-row"><span className="stat-row-label" style={{paddingLeft:'14px',fontSize:'11px'}}>└ 서비스 원가 (그립·주차 등)</span><span className="stat-row-val" style={{color:'#9E9E9E',fontSize:'12px'}}>{(stat.svcCostTotal||0).toLocaleString()}원</span></div>
                                     {(stat.productCostTotal||0) > 0 && <div className="stat-row"><span className="stat-row-label">🔒 용품 원가 합계</span><span className="stat-row-val" style={{color:'#9E9E9E'}}>{stat.productCostTotal.toLocaleString()}원</span></div>}
                                     <div className="stat-row"><span className="stat-row-label">💰 연간 순이익</span><span className="stat-row-val" style={{color: stat.profit>=0?'#16A34A':'#DC2626', fontWeight:800}}>{(stat.profit||0).toLocaleString()}원</span></div>
                                 </>)}
