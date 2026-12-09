@@ -976,6 +976,7 @@ const HelpSection = () => {
     );
 };
 
+const NIJI_CPN_EMPTY = {laborFree:false, amountOn:false, amount:'', code:''}; // 니지스트링 앱 쿠폰 입력값
 // 서비스 기본 원가 (그립 900/1400, 주차권 1000)
 const defaultSvcCost = (type, shop) => type==='grip900'?900 : type==='grip1400'?1400 : type==='grip'?(shop?1400:900) : type==='parking'?1000 : 0;
 
@@ -1009,6 +1010,7 @@ const StringingApp = ({ sport, uid }) => {
     const [appliedCoupon, setAppliedCoupon] = useState(null);
     const [couponInput, setCouponInput] = useState('');
     const [couponMsg, setCouponMsg] = useState('');
+    const [nijiCpn, setNijiCpn] = useState(NIJI_CPN_EMPTY);
     const [confirmModal, setConfirmModal] = useState(null); // {msg, onOk, okLabel, cancelLabel}
     const [showBulkForm, setShowBulkForm] = useState(false);
     const [bulkForm, setBulkForm] = useState({prefix:'NIJI',count:'5',discount:'',expiry:'',note:''});
@@ -1241,7 +1243,7 @@ const StringingApp = ({ sport, uid }) => {
         // 폼 초기화
         setFormData(makeEmptyForm());
         setAppliedCoupon(null);
-        setCouponInput('');
+        setCouponInput(''); setNijiCpn(NIJI_CPN_EMPTY);
         setCouponMsg('');
         setExtraWorks([]);
         setShowExtraSection(false);
@@ -1469,6 +1471,17 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     // ── 계산 ───────────────────────────────────
+    // 니지스트링 앱 쿠폰 → 할인금액 자동 계산 (공임 무료는 첫 자루 공임만큼, 금액 할인은 입력한 금액)
+    useEffect(() => {
+        if (!nijiCpn.laborFree && !nijiCpn.amountOn) { setAppliedCoupon(prev => (prev && prev.isNiji) ? null : prev); return; }
+        const firstLabor = (!editingId && pendingRackets.length>0) ? pendingRackets[0].labor : formData.labor;
+        const labor = nijiCpn.laborFree ? (parseFloat(firstLabor)||0) : 0;
+        const amt = nijiCpn.amountOn ? (parseFloat(nijiCpn.amount)||0) : 0;
+        const label = [nijiCpn.laborFree ? '공임무료' : '', amt>0 ? amt.toLocaleString()+'원할인' : ''].filter(Boolean).join('+');
+        const codeTxt = nijiCpn.code.trim() ? nijiCpn.code.trim().toUpperCase()+' ' : '';
+        setAppliedCoupon({isNiji:true, code:'니지앱 '+codeTxt+label, discount: labor + amt});
+    }, [nijiCpn, formData.labor, pendingRackets, editingId]);
+
     const calcExtraTotal = (works) => (works||[]).reduce((s,w)=>s+(parseFloat(w.price)||0), 0);
 
     const calcTotal = (fd, works) => {
@@ -1515,7 +1528,7 @@ const StringingApp = ({ sport, uid }) => {
         const list = editingId
             ? [pickRacketFields(formData)]
             : [...pendingRackets.map(({amount, ...rest})=>rest), pickRacketFields(formData)];
-        const discount = appliedCoupon ? (parseFloat(appliedCoupon.discount)||0) : 0;
+        const discount = appliedCoupon ? (parseFloat(appliedCoupon.discount)||0) : (existingRec ? (parseFloat(existingRec.couponDiscount)||0) : 0);
         // 서비스 원가 (자루당). 비워두면 기본값
         const svcCostVal = formData.serviceType==='none' ? ''
             : (formData.serviceCost!=='' ? String(formData.serviceCost)
@@ -1524,12 +1537,17 @@ const StringingApp = ({ sport, uid }) => {
         for (let i=0; i<list.length; i++) {
             const first = i===0;
             const base = {...formData, ...list[i]};
+            const sameStr = !!existingRec && i===0 && existingRec.stringType===base.stringType && (existingRec.hybridString2||'')===(base.hybridString2||'') && existingRec.stringCost1!==undefined;
+            const snap1 = sameStr ? existingRec.stringCost1 : stringCosts[base.stringType];
+            const snap2 = sameStr ? existingRec.stringCost2 : ((base.isHybrid && base.hybridString2) ? stringCosts[base.hybridString2] : undefined);
             const works = first ? cleanExtras : [];       // 추가작업·쿠폰은 첫 자루에만
             const rawTotal = calcTotal(base, works);
             const total = first ? Math.max(0, rawTotal - discount) : rawTotal;
             const svcType = (!first && formData.serviceType==='parking') ? 'none' : formData.serviceType; // 주차권은 1회만
             const rec = {
                 ...base,
+                ...(snap1!==undefined && snap1!==null ? {stringCost1: snap1} : {}),
+                ...(snap2!==undefined && snap2!==null ? {stringCost2: snap2} : {}),
                 serviceType: svcType,
                 serviceCost: svcType==='none' ? '' : svcCostVal,
                 serviceCustomAmount: svcType==='custom' ? svcCostVal : (formData.serviceCustomAmount||''),
@@ -1545,12 +1563,12 @@ const StringingApp = ({ sport, uid }) => {
         }
 
         // 쿠폰 사용 처리 (신규 등록일 때만)
-        if (appliedCoupon && !editingId) {
+        if (appliedCoupon && !appliedCoupon.isNiji && !editingId) {
             const updated = {...appliedCoupon, used:true, usedDate:getTodayKST(), usedFor:formData.name};
             await saveCoupon(updated);
         }
         setAppliedCoupon(null);
-        setCouponInput('');
+        setCouponInput(''); setNijiCpn(NIJI_CPN_EMPTY);
         setCouponMsg('');
         resetForm();
     };
@@ -1590,7 +1608,7 @@ const StringingApp = ({ sport, uid }) => {
         setShowExtraSection(ew.length>0);
         setEditingId(rec.fbKey);   // ← fbKey(문자열)로 통일
         setAppliedCoupon(null);
-        setCouponInput('');
+        setCouponInput(''); setNijiCpn(NIJI_CPN_EMPTY);
         setCouponMsg('');
         setShowForm(true);
         setViewMode('customers');
@@ -1681,6 +1699,7 @@ const StringingApp = ({ sport, uid }) => {
         const code = couponInput.trim().toUpperCase();
         const today = getTodayKST();
         const found = coupons.find(c=>c.code.toUpperCase()===code);
+        setNijiCpn(NIJI_CPN_EMPTY);
         if (!found) { setCouponMsg('❌ 쿠폰번호를 찾을 수 없습니다.'); setAppliedCoupon(null); return; }
         if (found.used) { setCouponMsg('❌ 이미 사용된 쿠폰입니다.'); setAppliedCoupon(null); return; }
         if (found.expiry && found.expiry<today) { setCouponMsg('❌ 만료된 쿠폰입니다.'); setAppliedCoupon(null); return; }
@@ -1877,6 +1896,15 @@ const StringingApp = ({ sport, uid }) => {
         })).sort((a,b)=>b.lastVisit.date.localeCompare(a.lastVisit.date));
     };
 
+    // 스트링 원가 (1자루 기준). 하이브리드는 두 스트링을 반반 쓰니까 평균. 기록에 저장된 원가가 있으면 그걸 우선 사용
+    const getStringCostPerSet = (r) => {
+        const has = (v) => v!==undefined && v!==null && v!=='';
+        const c1 = has(r.stringCost1) ? (parseFloat(r.stringCost1)||0) : (stringCosts[r.stringType]||0);
+        if (!(r.isHybrid && r.hybridString2)) return c1;
+        const c2 = has(r.stringCost2) ? (parseFloat(r.stringCost2)||0) : (stringCosts[r.hybridString2]||0);
+        return (c1 + c2) / 2;
+    };
+
     // 서비스 원가 계산 (새 기록: 자루당 원가 × 수량, 주차권은 1회 / 예전 기록: 기존 방식)
     const getSvcCost = (r, qty, sp) => {
         if (!r.serviceType || r.serviceType==='none') return 0;
@@ -1896,7 +1924,7 @@ const StringingApp = ({ sport, uid }) => {
             let sp = parseFloat(r.stringPrice)||0;
             const sp2 = (r.isHybrid && r.hybridPrice2) ? (parseFloat(r.hybridPrice2)||0) : 0;
             const hybridFee = r.isHybrid ? 2000 : 0;
-            const stringRev = r.isHybrid ? (sp + sp2 + hybridFee) * qty : sp * qty;
+            const stringRev = ((r.isHybrid && r.hybridPrice2 ? (sp + sp2) / 2 : sp) + hybridFee) * qty;
             const laborRev = (parseFloat(r.labor)||0) * qty;
             const extraRev = (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
             const couponDisc = parseFloat(r.couponDiscount)||0;
@@ -1908,11 +1936,10 @@ const StringingApp = ({ sport, uid }) => {
             map[m].extraTotal += extraRev;
             map[m].couponTotal += couponDisc;
             // 원가 계산
-            const cost1 = stringCosts[r.stringType] || 0;
-            const cost2 = r.isHybrid && r.hybridString2 ? (stringCosts[r.hybridString2] || 0) : 0;
+            const strCost = getStringCostPerSet(r);
             const svcCostX = getSvcCost(r, qty, sp);
-            map[m].costTotal += (cost1 + cost2) * qty + svcCostX;
-            map[m].stringCostTotal = (map[m].stringCostTotal||0) + (cost1 + cost2) * qty;
+            map[m].costTotal += strCost * qty + svcCostX;
+            map[m].stringCostTotal = (map[m].stringCostTotal||0) + strCost * qty;
             map[m].svcCostTotal = (map[m].svcCostTotal||0) + svcCostX;
         });
         // 용품 판매 통계 합산
@@ -1938,7 +1965,7 @@ const StringingApp = ({ sport, uid }) => {
             let sp = parseFloat(r.stringPrice)||0;
             const sp2 = (r.isHybrid && r.hybridPrice2) ? (parseFloat(r.hybridPrice2)||0) : 0;
             const hybridFee = r.isHybrid ? 2000 : 0;
-            const stringRev = r.isHybrid ? (sp + sp2 + hybridFee) * qty : sp * qty;
+            const stringRev = ((r.isHybrid && r.hybridPrice2 ? (sp + sp2) / 2 : sp) + hybridFee) * qty;
             const laborRev = (parseFloat(r.labor)||0) * qty;
             const extraRev = (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
             const couponDisc = parseFloat(r.couponDiscount)||0;
@@ -1949,11 +1976,10 @@ const StringingApp = ({ sport, uid }) => {
             map[y].laborTotal += laborRev;
             map[y].extraTotal += extraRev;
             map[y].couponTotal += couponDisc;
-            const cost1 = stringCosts[r.stringType] || 0;
-            const cost2 = r.isHybrid && r.hybridString2 ? (stringCosts[r.hybridString2] || 0) : 0;
+            const strCost = getStringCostPerSet(r);
             const svcCostX = getSvcCost(r, qty, sp);
-            map[y].costTotal += (cost1 + cost2) * qty + svcCostX;
-            map[y].stringCostTotal = (map[y].stringCostTotal||0) + (cost1 + cost2) * qty;
+            map[y].costTotal += strCost * qty + svcCostX;
+            map[y].stringCostTotal = (map[y].stringCostTotal||0) + strCost * qty;
             map[y].svcCostTotal = (map[y].svcCostTotal||0) + svcCostX;
         });
         productSales.forEach(p => {
@@ -2282,7 +2308,7 @@ const StringingApp = ({ sport, uid }) => {
                     <div className="search-row" style={{padding:0,marginBottom:'8px'}}>
                         <input type="text" placeholder="🔍  고객 검색..." value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}
                             className="search-input"/>
-                        <button onClick={()=>{if(showForm&&editingId){resetForm();}else{setShowForm(!showForm);}if(!showForm){setEditingId(null);setFormData(makeEmptyForm());setExtraWorks([]);setShowExtraSection(false);setAppliedCoupon(null);setCouponInput('');setCouponMsg('');} }}
+                        <button onClick={()=>{if(showForm&&editingId){resetForm();}else{setShowForm(!showForm);}if(!showForm){setEditingId(null);setFormData(makeEmptyForm());setExtraWorks([]);setShowExtraSection(false);setAppliedCoupon(null);setCouponInput(''); setNijiCpn(NIJI_CPN_EMPTY);setCouponMsg('');} }}
                             className={`add-btn ${showForm?'add-btn-cancel':(color==='green'?'add-btn-green':'add-btn-blue')}`}>
                             {showForm?'✕ 취소':'➕ 등록'}
                         </button>
@@ -2509,14 +2535,27 @@ const StringingApp = ({ sport, uid }) => {
                         {/* 쿠폰 */}
                         {!editingId && (
                             <div className="coupon-box">
-                                <p style={{fontSize:'12px',fontWeight:700,color:'#BE185D',marginBottom:'8px'}}>🎫 쿠폰 적용</p>
-                                {coupons.filter(c=>!c.used).length===0 ? (
-                                    <p style={{fontSize:'12px',color:'#9E9E9E'}}>등록된 미사용 쿠폰이 없습니다.</p>
-                                ) : (
-                                    <div style={{display:'flex',gap:'8px'}}>
+                                <p style={{fontSize:'12px',fontWeight:700,color:'#BE185D',marginBottom:'8px'}}>🎟️ 니지스트링 쿠폰 (손님 예약 메시지에 적힌 쿠폰)</p>
+                            <div style={{display:'flex',gap:'8px'}}>
+                                <button type="button" onClick={()=>setNijiCpn(p=>({...p,laborFree:!p.laborFree}))}
+                                    style={{flex:1,padding:'10px 6px',borderRadius:'10px',border:'2px solid',borderColor:nijiCpn.laborFree?'#EC4899':'#E5E7EB',background:nijiCpn.laborFree?'#FDF2F8':'#fff',color:nijiCpn.laborFree?'#BE185D':'#6B7280',fontWeight:nijiCpn.laborFree?800:600,fontSize:'13px',cursor:'pointer'}}>공임 1회 무료</button>
+                                <button type="button" onClick={()=>setNijiCpn(p=>({...p,amountOn:!p.amountOn}))}
+                                    style={{flex:1,padding:'10px 6px',borderRadius:'10px',border:'2px solid',borderColor:nijiCpn.amountOn?'#EC4899':'#E5E7EB',background:nijiCpn.amountOn?'#FDF2F8':'#fff',color:nijiCpn.amountOn?'#BE185D':'#6B7280',fontWeight:nijiCpn.amountOn?800:600,fontSize:'13px',cursor:'pointer'}}>금액 할인</button>
+                            </div>
+                            {nijiCpn.amountOn && (
+                                <input type="number" value={nijiCpn.amount} onChange={e=>setNijiCpn(p=>({...p,amount:e.target.value}))} placeholder="할인 금액 (예: 5000)" className="form-input" style={{marginTop:'8px',marginBottom:0}}/>
+                            )}
+                            {(nijiCpn.laborFree || nijiCpn.amountOn) && (
+                                <input type="text" value={nijiCpn.code} onChange={e=>setNijiCpn(p=>({...p,code:e.target.value}))} placeholder="쿠폰코드 (메모용, 없어도 돼요)" className="form-input" style={{marginTop:'8px',marginBottom:0,textTransform:'uppercase'}}/>
+                            )}
+                            {appliedCoupon && appliedCoupon.isNiji && (
+                                <p style={{fontSize:'12px',fontWeight:700,color:'#BE185D',marginTop:'8px'}}>✅ {(parseFloat(appliedCoupon.discount)||0).toLocaleString()}원 할인 적용</p>
+                            )}
+                            {coupons.filter(c=>!c.used).length>0 && (
+                                    <div style={{display:'flex',gap:'8px',marginTop:'10px'}}>
                                         <input type="text" value={couponInput}
-                                            onChange={e=>{setCouponInput(e.target.value.toUpperCase());setCouponMsg('');setAppliedCoupon(null);}}
-                                            placeholder="쿠폰번호 입력"
+                                            onChange={e=>{setCouponInput(e.target.value.toUpperCase());setCouponMsg('');setNijiCpn(NIJI_CPN_EMPTY);setAppliedCoupon(null);}}
+                                            placeholder="예전 쿠폰번호 (작업관리 앱 발행)"
                                             className="form-input" style={{flex:1,marginBottom:0,textTransform:'uppercase'}}/>
                                         <button type="button" onClick={handleApplyCoupon}
                                             style={{padding:'11px 16px',background:'#EC4899',color:'#fff',borderRadius:'11px',border:'none',fontWeight:700,fontSize:'13px',cursor:'pointer',whiteSpace:'nowrap'}}>적용</button>
