@@ -1060,6 +1060,7 @@ const StringingApp = ({ sport, uid }) => {
 
     // ── 원가 관리 (관리자 전용) ─────────────────
     const [stringCosts, setStringCosts] = useState({}); // { 스트링이름: 원가 }
+    const [serviceCosts, setServiceCosts] = useState({}); // { grip900:원가, grip1400:원가, parking:원가 }
     const [adminUnlocked, setAdminUnlocked] = useState(false);
     const [showAdminModal, setShowAdminModal] = useState(false);
     const [adminPinInput, setAdminPinInput] = useState('');
@@ -1205,6 +1206,11 @@ const StringingApp = ({ sport, uid }) => {
         };
         costsRef.on('value', costsListener);
 
+        // 서비스 원가 구독
+        const svcCostsRef = db.ref(dbPath(uid, sport, 'serviceCosts'));
+        const svcCostsListener = snap => { setServiceCosts(snap.val() || {}); };
+        svcCostsRef.on('value', svcCostsListener);
+
         // productSales 리스너
         const productSalesRef = db.ref(dbPath(uid, sport, 'productSales'));
         const productSalesListener = snap => {
@@ -1253,6 +1259,7 @@ const StringingApp = ({ sport, uid }) => {
             dmRef.off('value', dmListener);
             cyclesRef.off('value', cyclesListener);
             costsRef.off('value', costsListener);
+            svcCostsRef.off('value', svcCostsListener);
             productSalesRef.off('value', productSalesListener);
             productItemsRef.off('value', productItemsListener);
         };
@@ -1372,6 +1379,14 @@ const StringingApp = ({ sport, uid }) => {
             await db.ref(dbPath(uid, sport, 'stringCosts')).child(safeKey).set(cost === '' ? null : Number(cost));
         } catch(e) { showAlert('원가 저장 실패: ' + e.message); }
     };
+
+    // 서비스 원가 저장 / 현재 기본 원가 조회
+    const saveServiceCost = async (type, cost) => {
+        try {
+            await db.ref(dbPath(uid, sport, 'serviceCosts')).child(type).set(cost === '' ? null : Number(cost));
+        } catch(e) { showAlert('서비스 원가 저장 실패: ' + e.message); }
+    };
+    const svcDefault = (type, shop) => (serviceCosts[type] !== undefined && serviceCosts[type] !== null) ? serviceCosts[type] : defaultSvcCost(type, shop);
 
     // ── 용품 판매 CRUD ──────────────────────────
     const saveProductSale = async (rec) => {
@@ -1504,7 +1519,7 @@ const StringingApp = ({ sport, uid }) => {
         // 서비스 원가 (자루당). 비워두면 기본값
         const svcCostVal = formData.serviceType==='none' ? ''
             : (formData.serviceCost!=='' ? String(formData.serviceCost)
-            : String(defaultSvcCost(formData.serviceType, (parseFloat(formData.stringPrice)||0)>0)));
+            : String(svcDefault(formData.serviceType, (parseFloat(formData.stringPrice)||0)>0)));
         const baseTime = existingRec?.createdAt || Date.now();
         for (let i=0; i<list.length; i++) {
             const first = i===0;
@@ -2456,7 +2471,7 @@ const StringingApp = ({ sport, uid }) => {
                                     {val:'none', label:'없음', sub:''},
                                 ].map(opt=>(
                                     <button key={opt.val} type="button"
-                                        onClick={()=>setFormData(prev=>({...prev,serviceType:opt.val,serviceCost:(opt.val==='none'||opt.val==='custom')?'':String(defaultSvcCost(opt.val))}))}
+                                        onClick={()=>setFormData(prev=>({...prev,serviceType:opt.val,serviceCost:(opt.val==='none'||opt.val==='custom')?'':String(svcDefault(opt.val))}))}
                                         style={{
                                             flex:'1 1 calc(33% - 6px)', minWidth:'70px', padding:'8px 4px', borderRadius:'10px', border:'2px solid',
                                             borderColor: formData.serviceType===opt.val ? '#4F46E5' : '#E5E7EB',
@@ -3259,6 +3274,35 @@ const StringingApp = ({ sport, uid }) => {
                                 {Object.keys(customStrings).length === 0 && (
                                     <div style={{padding:'16px',textAlign:'center',color:'#9E9E9E',fontSize:'13px'}}>등록된 스트링이 없습니다.</div>
                                 )}
+
+                                {/* 서비스 원가 */}
+                                <div style={{padding:'14px 16px 6px',fontSize:'13px',fontWeight:800,color:'#4F46E5',borderTop:'6px solid #F5F5F5',marginTop:'6px'}}>🎁 서비스 원가 (자루당)</div>
+                                <div style={{padding:'0 16px 6px',fontSize:'12px',color:'#9E9E9E',fontWeight:600}}>
+                                    💡 여기서 고치면 다음 등록부터 새 원가가 기본으로 들어가요. 이미 저장된 기록은 그대로예요.
+                                </div>
+                                {[
+                                    {key:'grip900', label:'🎾 그립 900원'},
+                                    {key:'grip1400', label:'🎾 그립 1,400원'},
+                                    {key:'parking', label:'🅿️ 주차권 1시간'},
+                                ].map(sv=>(
+                                    <div key={sv.key} style={{display:'flex',alignItems:'center',padding:'10px 16px',borderBottom:'1px solid #F5F5F5',gap:'10px'}}>
+                                        <div style={{flex:1,fontSize:'13px',fontWeight:700,color:'#111'}}>{sv.label}</div>
+                                        <div style={{display:'flex',alignItems:'center',gap:'6px'}}>
+                                            <input
+                                                type="number"
+                                                value={serviceCosts[sv.key] !== undefined && serviceCosts[sv.key] !== null ? serviceCosts[sv.key] : defaultSvcCost(sv.key)}
+                                                onChange={e => {
+                                                    const v = e.target.value;
+                                                    setServiceCosts(prev=>({...prev,[sv.key]: v===''?undefined:Number(v)}));
+                                                }}
+                                                onBlur={e => saveServiceCost(sv.key, e.target.value)}
+                                                placeholder="원가"
+                                                style={{width:'90px',padding:'7px 10px',border:'1px solid #E2E2E2',borderRadius:'9px',fontSize:'13px',textAlign:'right'}}
+                                            />
+                                            <span style={{fontSize:'12px',color:'#9E9E9E',fontWeight:600}}>원</span>
+                                        </div>
+                                    </div>
+                                ))}
                             </div>
                         )}
                     </div>
