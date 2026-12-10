@@ -3432,34 +3432,10 @@ const StringingApp = ({ sport, uid }) => {
                                     <div style={{padding:'16px',textAlign:'center',color:'#9E9E9E',fontSize:'13px'}}>등록된 스트링이 없습니다.</div>
                                 )}
 
-                                {/* 서비스 원가 */}
-                                <div style={{padding:'14px 16px 6px',fontSize:'13px',fontWeight:800,color:'#4F46E5',borderTop:'6px solid #F5F5F5',marginTop:'6px'}}>🎁 서비스 원가 (자루당)</div>
-                                <div style={{padding:'0 16px 6px',fontSize:'12px',color:'#9E9E9E',fontWeight:600}}>
-                                    💡 여기서 고치면 다음 등록부터 새 원가가 기본으로 들어가요. 이미 저장된 기록은 그대로예요.
+                                {/* 서비스 원가 → 고객관리 탭으로 옮김 */}
+                                <div style={{padding:'14px 16px',fontSize:'12px',color:'#4F46E5',fontWeight:700,borderTop:'6px solid #F5F5F5',marginTop:'6px'}}>
+                                    🎁 서비스(그립·주차권 등) 판매가·원가는 고객관리 탭 → ➕ 등록 → ⚙️ 서비스 수정에서 바꿀 수 있어요.
                                 </div>
-                                {[
-                                    {key:'grip900', label:'🎾 그립 900원'},
-                                    {key:'grip1400', label:'🎾 그립 1,400원'},
-                                    {key:'parking', label:'🅿️ 주차권 1시간'},
-                                ].map(sv=>(
-                                    <div key={sv.key} style={{display:'flex',alignItems:'center',padding:'10px 16px',borderBottom:'1px solid #F5F5F5',gap:'10px'}}>
-                                        <div style={{flex:1,fontSize:'13px',fontWeight:700,color:'#111'}}>{sv.label}</div>
-                                        <div style={{display:'flex',alignItems:'center',gap:'6px'}}>
-                                            <input
-                                                type="number"
-                                                value={serviceCosts[sv.key] !== undefined && serviceCosts[sv.key] !== null ? serviceCosts[sv.key] : defaultSvcCost(sv.key)}
-                                                onChange={e => {
-                                                    const v = e.target.value;
-                                                    setServiceCosts(prev=>({...prev,[sv.key]: v}));
-                                                }}
-                                                onBlur={e => saveServiceCost(sv.key, e.target.value)}
-                                                placeholder="원가"
-                                                style={{width:'90px',padding:'7px 10px',border:'1px solid #E2E2E2',borderRadius:'9px',fontSize:'13px',textAlign:'right'}}
-                                            />
-                                            <span style={{fontSize:'12px',color:'#9E9E9E',fontWeight:600}}>원</span>
-                                        </div>
-                                    </div>
-                                ))}
                             </div>
                         )}
                     </div>
