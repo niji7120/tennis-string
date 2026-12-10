@@ -1065,6 +1065,8 @@ const StringingApp = ({ sport, uid }) => {
     const [serviceItems, setServiceItems] = useState(null); // 서비스 항목 { name, salePrice, costPrice }
     const [showSvcManage, setShowSvcManage] = useState(false);
     const [svcNewItem, setSvcNewItem] = useState({name:'', salePrice:'', costPrice:''});
+    const [svcEditIdx, setSvcEditIdx] = useState(null); // 수정 중인 서비스 번호
+    const [svcEditForm, setSvcEditForm] = useState({name:'', salePrice:'', costPrice:''});
     const [serviceCosts, setServiceCosts] = useState({}); // { grip900:원가, grip1400:원가, parking:원가 }
     const [adminUnlocked, setAdminUnlocked] = useState(false);
     const [showAdminModal, setShowAdminModal] = useState(false);
@@ -1399,10 +1401,13 @@ const StringingApp = ({ sport, uid }) => {
     function svcDefault0(t){ return (serviceCosts[t]!==undefined && serviceCosts[t]!==null && serviceCosts[t]!=='') ? Number(serviceCosts[t]) : defaultSvcCost(t); }
     const saveServiceItems = async (items) => {
         setServiceItems(items);
+        showSaveStatus('saving');
         try {
             const obj = {}; items.forEach((it,i)=>{ obj[i] = it; });
             await db.ref(dbPath(uid, sport, 'serviceItems')).set(obj);
-        } catch(e) { showAlert('서비스 저장 실패: ' + e.message); }
+            showSaveStatus('saved');
+            return true;
+        } catch(e) { showSaveStatus('error'); showAlert('서비스 저장 실패: ' + e.message); return false; }
     };
     // 서비스 원가 저장 / 현재 기본 원가 조회
     const saveServiceCost = async (type, cost) => {
@@ -2515,28 +2520,70 @@ const StringingApp = ({ sport, uid }) => {
                         <div style={{marginBottom:'12px'}}>
                             <div style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
                                 <label className="form-label" style={{marginBottom:0}}>🎁 서비스 제공</label>
-                                {adminUnlocked
-                                    ? <button type="button" onClick={()=>setShowSvcManage(v=>!v)} style={{fontSize:'11px',padding:'4px 10px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'20px',fontWeight:700,cursor:'pointer'}}>{showSvcManage?'닫기':'⚙️ 항목 관리'}</button>
-                                    : <button type="button" onClick={()=>{setShowAdminModal(true);setAdminPinInput('');setAdminPinError('');}} style={{fontSize:'11px',padding:'4px 10px',background:'#F3F4F6',color:'#6B7280',border:'none',borderRadius:'20px',fontWeight:700,cursor:'pointer'}}>🔓 관리자</button>}
+                                <button type="button" onClick={()=>{ if(adminUnlocked){ setShowSvcManage(v=>!v); setSvcEditIdx(null); } else { setShowSvcManage(true); setShowAdminModal(true); setAdminPinInput(''); setAdminPinError(''); } }}
+                                    style={{fontSize:'12px',padding:'6px 12px',background:(adminUnlocked&&showSvcManage)?'#6B7280':'#4F46E5',color:'#fff',border:'none',borderRadius:'20px',fontWeight:800,cursor:'pointer'}}>
+                                    {(adminUnlocked&&showSvcManage)?'✕ 닫기':'⚙️ 서비스 수정'}
+                                </button>
                             </div>
 
                             {/* 관리자: 서비스 항목 관리 */}
                             {adminUnlocked && showSvcManage && (
-                                <div style={{marginTop:'8px',padding:'10px',background:'#EEF2FF',borderRadius:'12px'}}>
-                                    <div style={{fontSize:'11px',color:'#4F46E5',fontWeight:700,marginBottom:'6px'}}>🔒 판매가 · 원가 수정 (칸 밖을 누르면 저장)</div>
+                                <div style={{marginTop:'8px',padding:'12px',background:'#EEF2FF',borderRadius:'12px',border:'1.5px solid #C7D2FE'}}>
+                                    <div style={{fontSize:'12px',color:'#4F46E5',fontWeight:800,marginBottom:'8px'}}>🎁 서비스 목록 (✏️ 수정 · 🗑️ 삭제)</div>
+                                    {svcList.length===0 && <div style={{fontSize:'12px',color:'#6B7280',padding:'6px 0'}}>등록된 서비스가 없어요. 아래에서 추가하세요.</div>}
                                     {svcList.map((it,i)=>(
-                                        <div key={i} style={{display:'flex',gap:'4px',alignItems:'center',marginBottom:'6px'}}>
-                                            <input type="text" defaultValue={it.name} key={'n'+i+it.name} onBlur={e=>{const v=e.target.value.trim(); if(!v||v===it.name)return; const u=svcList.map((x,j)=>j===i?{...x,name:v}:x); saveServiceItems(u);}} className="form-input" style={{flex:2,marginBottom:0,padding:'7px'}}/>
-                                            <input type="number" defaultValue={it.salePrice} key={'s'+i+it.salePrice} placeholder="판매가" onBlur={e=>{const u=svcList.map((x,j)=>j===i?{...x,salePrice:Number(e.target.value)||0}:x); saveServiceItems(u);}} className="form-input" style={{flex:1,marginBottom:0,padding:'7px'}}/>
-                                            <input type="number" defaultValue={it.costPrice} key={'c'+i+it.costPrice} placeholder="원가" onBlur={e=>{const u=svcList.map((x,j)=>j===i?{...x,costPrice:Number(e.target.value)||0}:x); saveServiceItems(u);}} className="form-input" style={{flex:1,marginBottom:0,padding:'7px'}}/>
-                                            <button type="button" onClick={()=>setConfirmModal({msg:`'${it.name}' 서비스를 삭제할까요?`,onOk:async()=>{const u=[...svcList];u.splice(i,1);await saveServiceItems(u);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})} style={{width:'28px',height:'28px',background:'#FEE2E2',color:'#DC2626',border:'none',borderRadius:'8px',cursor:'pointer'}}>✕</button>
-                                        </div>
+                                        svcEditIdx===i ? (
+                                            <div key={i} style={{background:'#fff',borderRadius:'10px',padding:'10px',marginBottom:'6px',border:'2px solid #4F46E5'}}>
+                                                <div style={{fontSize:'11px',color:'#6B7280',fontWeight:700,marginBottom:'4px'}}>서비스명</div>
+                                                <input type="text" value={svcEditForm.name} onChange={e=>setSvcEditForm(p=>({...p,name:e.target.value}))} className="form-input" style={{marginBottom:'6px'}}/>
+                                                <div style={{display:'flex',gap:'6px'}}>
+                                                    <div style={{flex:1}}>
+                                                        <div style={{fontSize:'11px',color:'#6B7280',fontWeight:700,marginBottom:'4px'}}>판매가 (원)</div>
+                                                        <input type="number" inputMode="numeric" value={svcEditForm.salePrice} onChange={e=>setSvcEditForm(p=>({...p,salePrice:e.target.value}))} className="form-input" style={{marginBottom:0}}/>
+                                                    </div>
+                                                    <div style={{flex:1}}>
+                                                        <div style={{fontSize:'11px',color:'#6B7280',fontWeight:700,marginBottom:'4px'}}>🔒 원가 (원)</div>
+                                                        <input type="number" inputMode="numeric" value={svcEditForm.costPrice} onChange={e=>setSvcEditForm(p=>({...p,costPrice:e.target.value}))} className="form-input" style={{marginBottom:0}}/>
+                                                    </div>
+                                                </div>
+                                                <div style={{display:'flex',gap:'6px',marginTop:'8px'}}>
+                                                    <button type="button" onClick={()=>setSvcEditIdx(null)} style={{flex:1,padding:'10px',background:'#E5E7EB',color:'#6B7280',border:'none',borderRadius:'10px',fontWeight:700,cursor:'pointer'}}>취소</button>
+                                                    <button type="button" onClick={async()=>{
+                                                        if(!svcEditForm.name.trim()){ showAlert('서비스명을 입력해주세요.'); return; }
+                                                        const u = svcList.map((x,j)=>j===i?{name:svcEditForm.name.trim(),salePrice:Number(svcEditForm.salePrice)||0,costPrice:Number(svcEditForm.costPrice)||0}:x);
+                                                        const ok = await saveServiceItems(u);
+                                                        if(ok){
+                                                            // 지금 작성중인 작업에 이 서비스가 선택돼 있으면 같이 바꿔줌
+                                                            if(formData.serviceType==='custom' && formData.serviceCustomName===it.name)
+                                                                setFormData(prev=>({...prev,serviceCustomName:u[i].name,serviceSalePrice:String(u[i].salePrice),serviceCost:String(u[i].costPrice)}));
+                                                            setSvcEditIdx(null);
+                                                        }
+                                                    }} style={{flex:2,padding:'10px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'10px',fontWeight:800,cursor:'pointer'}}>💾 저장</button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div key={i} style={{display:'flex',alignItems:'center',gap:'6px',background:'#fff',borderRadius:'10px',padding:'8px 10px',marginBottom:'6px'}}>
+                                                <div style={{flex:1}}>
+                                                    <div style={{fontSize:'13px',fontWeight:800,color:'#111'}}>{it.name}</div>
+                                                    <div style={{fontSize:'11px',color:'#6B7280',fontWeight:600}}>판매 {(Number(it.salePrice)||0).toLocaleString()}원 · 🔒 원가 {(Number(it.costPrice)||0).toLocaleString()}원</div>
+                                                </div>
+                                                <button type="button" onClick={()=>{setSvcEditIdx(i);setSvcEditForm({name:it.name,salePrice:String(it.salePrice??''),costPrice:String(it.costPrice??'')});}} style={{padding:'7px 10px',background:'#EFF6FF',color:'#2563EB',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>✏️ 수정</button>
+                                                <button type="button" onClick={()=>setConfirmModal({msg:`'${it.name}' 서비스를 삭제할까요?`,onOk:async()=>{const u=[...svcList];u.splice(i,1);await saveServiceItems(u);setSvcEditIdx(null);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})} style={{padding:'7px 10px',background:'#FEE2E2',color:'#DC2626',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>🗑️</button>
+                                            </div>
+                                        )
                                     ))}
-                                    <div style={{display:'flex',gap:'4px',alignItems:'center',marginTop:'4px'}}>
-                                        <input type="text" value={svcNewItem.name} onChange={e=>setSvcNewItem(p=>({...p,name:e.target.value}))} placeholder="새 서비스명" className="form-input" style={{flex:2,marginBottom:0,padding:'7px'}}/>
-                                        <input type="number" value={svcNewItem.salePrice} onChange={e=>setSvcNewItem(p=>({...p,salePrice:e.target.value}))} placeholder="판매가" className="form-input" style={{flex:1,marginBottom:0,padding:'7px'}}/>
-                                        <input type="number" value={svcNewItem.costPrice} onChange={e=>setSvcNewItem(p=>({...p,costPrice:e.target.value}))} placeholder="원가" className="form-input" style={{flex:1,marginBottom:0,padding:'7px'}}/>
-                                        <button type="button" onClick={()=>{if(!svcNewItem.name.trim()){showAlert('서비스명을 입력해주세요.');return;} saveServiceItems([...svcList,{name:svcNewItem.name.trim(),salePrice:Number(svcNewItem.salePrice)||0,costPrice:Number(svcNewItem.costPrice)||0}]); setSvcNewItem({name:'',salePrice:'',costPrice:''});}} style={{width:'28px',height:'28px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'8px',cursor:'pointer',fontWeight:800}}>+</button>
+                                    <div style={{background:'#fff',borderRadius:'10px',padding:'10px',marginTop:'4px',border:'1px dashed #A5B4FC'}}>
+                                        <div style={{fontSize:'12px',color:'#4F46E5',fontWeight:800,marginBottom:'6px'}}>➕ 새 서비스 추가</div>
+                                        <input type="text" value={svcNewItem.name} onChange={e=>setSvcNewItem(p=>({...p,name:e.target.value}))} placeholder="서비스명 (예: 스포니그립 증정)" className="form-input" style={{marginBottom:'6px'}}/>
+                                        <div style={{display:'flex',gap:'6px'}}>
+                                            <input type="number" inputMode="numeric" value={svcNewItem.salePrice} onChange={e=>setSvcNewItem(p=>({...p,salePrice:e.target.value}))} placeholder="판매가" className="form-input" style={{flex:1,marginBottom:0}}/>
+                                            <input type="number" inputMode="numeric" value={svcNewItem.costPrice} onChange={e=>setSvcNewItem(p=>({...p,costPrice:e.target.value}))} placeholder="🔒 원가" className="form-input" style={{flex:1,marginBottom:0}}/>
+                                        </div>
+                                        <button type="button" onClick={async()=>{
+                                            if(!svcNewItem.name.trim()){ showAlert('서비스명을 입력해주세요.'); return; }
+                                            const ok = await saveServiceItems([...svcList,{name:svcNewItem.name.trim(),salePrice:Number(svcNewItem.salePrice)||0,costPrice:Number(svcNewItem.costPrice)||0}]);
+                                            if(ok) setSvcNewItem({name:'',salePrice:'',costPrice:''});
+                                        }} style={{width:'100%',marginTop:'8px',padding:'10px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'10px',fontWeight:800,cursor:'pointer'}}>💾 추가 저장</button>
                                     </div>
                                 </div>
                             )}
