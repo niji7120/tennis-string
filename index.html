@@ -1220,7 +1220,7 @@ const StringingApp = ({ sport, uid }) => {
         svcCostsRef.on('value', svcCostsListener);
         // 서비스 항목 구독
         const svcItemsRef = db.ref(dbPath(uid, sport, 'serviceItems'));
-        const svcItemsListener = snap => { const v = snap.val(); setServiceItems(v ? (Array.isArray(v)?v:Object.values(v)).filter(Boolean) : null); };
+        const svcItemsListener = snap => { const v = snap.val(); setServiceItems(v==='none' ? [] : v ? (Array.isArray(v)?v:Object.values(v)).filter(Boolean) : null); };
         svcItemsRef.on('value', svcItemsListener);
 
         // productSales 리스너
@@ -1394,17 +1394,20 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     // 서비스 항목 (판매가·원가) 목록 / 저장
-    const svcList = serviceItems || [
+    // svcAll = 저장용 전체 목록 (숨긴 주차권 포함), svcList = 화면에 보이는 목록
+    const svcAll = serviceItems ? [...serviceItems] : [
         {name:'그립', salePrice:900, costPrice:svcDefault0('grip900')},
         {name:'그립 고급', salePrice:1400, costPrice:svcDefault0('grip1400')},
     ];
+    if (!svcAll.some(x=>x.type==='parking')) svcAll.push({name:'주차권 1시간', salePrice:0, costPrice:svcDefault0('parking'), type:'parking'});
+    const svcList = svcAll.filter(x=>!x.hidden);
     function svcDefault0(t){ return (serviceCosts[t]!==undefined && serviceCosts[t]!==null && serviceCosts[t]!=='') ? Number(serviceCosts[t]) : defaultSvcCost(t); }
     const saveServiceItems = async (items) => {
         setServiceItems(items);
         showSaveStatus('saving');
         try {
             const obj = {}; items.forEach((it,i)=>{ obj[i] = it; });
-            await db.ref(dbPath(uid, sport, 'serviceItems')).set(obj);
+            await db.ref(dbPath(uid, sport, 'serviceItems')).set(items.length ? obj : 'none');
             showSaveStatus('saved');
             return true;
         } catch(e) { showSaveStatus('error'); showAlert('서비스 저장 실패: ' + e.message); return false; }
@@ -1578,7 +1581,7 @@ const StringingApp = ({ sport, uid }) => {
                 serviceType: svcType,
                 serviceCost: svcType==='none' ? '' : svcCostVal,
                 serviceCustomAmount: svcType==='custom' ? svcCostVal : (formData.serviceCustomAmount||''),
-                serviceSalePrice: svcType==='custom' ? (formData.serviceSalePrice||'') : '',
+                serviceSalePrice: svcType!=='none' ? (formData.serviceSalePrice||'') : '',
                 fbKey: first ? (existingRec?.fbKey || null) : null,
                 id: first ? (existingRec?.id || null) : null,
                 extraWorks: works,
@@ -1970,7 +1973,7 @@ const StringingApp = ({ sport, uid }) => {
             map[m].costTotal += strCost * qty + svcCostX;
             map[m].stringCostTotal = (map[m].stringCostTotal||0) + strCost * qty;
             map[m].svcCostTotal = (map[m].svcCostTotal||0) + svcCostX;
-            if (r.serviceType==='custom' && r.serviceSalePrice) map[m].svcSaleTotal = (map[m].svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * qty;
+            if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) map[m].svcSaleTotal = (map[m].svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
         });
         // 용품 판매 통계 합산
         productSales.forEach(p => {
@@ -2011,7 +2014,7 @@ const StringingApp = ({ sport, uid }) => {
             map[y].costTotal += strCost * qty + svcCostX;
             map[y].stringCostTotal = (map[y].stringCostTotal||0) + strCost * qty;
             map[y].svcCostTotal = (map[y].svcCostTotal||0) + svcCostX;
-            if (r.serviceType==='custom' && r.serviceSalePrice) map[y].svcSaleTotal = (map[y].svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * qty;
+            if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) map[y].svcSaleTotal = (map[y].svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
         });
         productSales.forEach(p => {
             const y = p.date.substring(0,4);
@@ -2550,12 +2553,13 @@ const StringingApp = ({ sport, uid }) => {
                                                     <button type="button" onClick={()=>setSvcEditIdx(null)} style={{flex:1,padding:'10px',background:'#E5E7EB',color:'#6B7280',border:'none',borderRadius:'10px',fontWeight:700,cursor:'pointer'}}>취소</button>
                                                     <button type="button" onClick={async()=>{
                                                         if(!svcEditForm.name.trim()){ showAlert('서비스명을 입력해주세요.'); return; }
-                                                        const u = svcList.map((x,j)=>j===i?{name:svcEditForm.name.trim(),salePrice:Number(svcEditForm.salePrice)||0,costPrice:Number(svcEditForm.costPrice)||0}:x);
+                                                        const newIt = {...it, name:svcEditForm.name.trim(), salePrice:Number(svcEditForm.salePrice)||0, costPrice:Number(svcEditForm.costPrice)||0};
+                                                        const u = svcAll.map(x=>x===it?newIt:x);
                                                         const ok = await saveServiceItems(u);
                                                         if(ok){
                                                             // 지금 작성중인 작업에 이 서비스가 선택돼 있으면 같이 바꿔줌
                                                             if(formData.serviceType==='custom' && formData.serviceCustomName===it.name)
-                                                                setFormData(prev=>({...prev,serviceCustomName:u[i].name,serviceSalePrice:String(u[i].salePrice),serviceCost:String(u[i].costPrice)}));
+                                                                setFormData(prev=>({...prev,serviceCustomName:newIt.name,serviceSalePrice:String(newIt.salePrice),serviceCost:String(newIt.costPrice)}));
                                                             setSvcEditIdx(null);
                                                         }
                                                     }} style={{flex:2,padding:'10px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'10px',fontWeight:800,cursor:'pointer'}}>💾 저장</button>
@@ -2568,7 +2572,7 @@ const StringingApp = ({ sport, uid }) => {
                                                     <div style={{fontSize:'11px',color:'#6B7280',fontWeight:600}}>판매 {(Number(it.salePrice)||0).toLocaleString()}원 · 🔒 원가 {(Number(it.costPrice)||0).toLocaleString()}원</div>
                                                 </div>
                                                 <button type="button" onClick={()=>{setSvcEditIdx(i);setSvcEditForm({name:it.name,salePrice:String(it.salePrice??''),costPrice:String(it.costPrice??'')});}} style={{padding:'7px 10px',background:'#EFF6FF',color:'#2563EB',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>✏️ 수정</button>
-                                                <button type="button" onClick={()=>setConfirmModal({msg:`'${it.name}' 서비스를 삭제할까요?`,onOk:async()=>{const u=[...svcList];u.splice(i,1);await saveServiceItems(u);setSvcEditIdx(null);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})} style={{padding:'7px 10px',background:'#FEE2E2',color:'#DC2626',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>🗑️</button>
+                                                <button type="button" onClick={()=>setConfirmModal({msg:`'${it.name}' 서비스를 삭제할까요?`,onOk:async()=>{const u = it.type==='parking' ? svcAll.map(x=>x===it?{...x,hidden:true}:x) : svcAll.filter(x=>x!==it);await saveServiceItems(u);setSvcEditIdx(null);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})} style={{padding:'7px 10px',background:'#FEE2E2',color:'#DC2626',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>🗑️</button>
                                             </div>
                                         )
                                     ))}
@@ -2581,7 +2585,7 @@ const StringingApp = ({ sport, uid }) => {
                                         </div>
                                         <button type="button" onClick={async()=>{
                                             if(!svcNewItem.name.trim()){ showAlert('서비스명을 입력해주세요.'); return; }
-                                            const ok = await saveServiceItems([...svcList,{name:svcNewItem.name.trim(),salePrice:Number(svcNewItem.salePrice)||0,costPrice:Number(svcNewItem.costPrice)||0}]);
+                                            const ok = await saveServiceItems([...svcAll,{name:svcNewItem.name.trim(),salePrice:Number(svcNewItem.salePrice)||0,costPrice:Number(svcNewItem.costPrice)||0}]);
                                             if(ok) setSvcNewItem({name:'',salePrice:'',costPrice:''});
                                         }} style={{width:'100%',marginTop:'8px',padding:'10px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'10px',fontWeight:800,cursor:'pointer'}}>💾 추가 저장</button>
                                     </div>
@@ -2590,11 +2594,13 @@ const StringingApp = ({ sport, uid }) => {
 
                             <div style={{display:'flex',gap:'6px',marginTop:'6px',flexWrap:'wrap'}}>
                                 {(()=>{
-                                    const isCatalog = formData.serviceType==='custom' && svcList.some(x=>x.name===formData.serviceCustomName);
+                                    const isCatalog = formData.serviceType==='custom' && svcList.some(x=>x.type!=='parking' && x.name===formData.serviceCustomName);
                                     const opts = [
-                                        ...svcList.map(it=>({key:'i_'+it.name, label:'🎁 '+it.name, sub:(Number(it.salePrice)||0).toLocaleString()+'원', on: formData.serviceType==='custom' && formData.serviceCustomName===it.name,
-                                            pick:()=>setFormData(prev=>({...prev,serviceType:'custom',serviceCustomName:it.name,serviceSalePrice:String(it.salePrice||0),serviceCost:String(it.costPrice||0)}))})),
-                                        {key:'parking', label:'🅿️ 주차권', sub:'1시간', on: formData.serviceType==='parking', pick:()=>setFormData(prev=>({...prev,serviceType:'parking',serviceSalePrice:'',serviceCost:String(svcDefault('parking'))}))},
+                                        ...svcList.map(it=> it.type==='parking'
+                                            ? ({key:'parking', label:'🅿️ '+it.name, sub:(Number(it.salePrice)||0)>0?(Number(it.salePrice)).toLocaleString()+'원':'', on: formData.serviceType==='parking',
+                                                pick:()=>setFormData(prev=>({...prev,serviceType:'parking',serviceCustomName:'',serviceSalePrice:String(it.salePrice||''),serviceCost:String(it.costPrice||0)}))})
+                                            : ({key:'i_'+it.name, label:'🎁 '+it.name, sub:(Number(it.salePrice)||0).toLocaleString()+'원', on: formData.serviceType==='custom' && formData.serviceCustomName===it.name,
+                                                pick:()=>setFormData(prev=>({...prev,serviceType:'custom',serviceCustomName:it.name,serviceSalePrice:String(it.salePrice||0),serviceCost:String(it.costPrice||0)}))})),
                                         {key:'custom', label:'✏️ 직접입력', sub:'', on: formData.serviceType==='custom' && !isCatalog, pick:()=>setFormData(prev=>({...prev,serviceType:'custom',serviceCustomName:'',serviceSalePrice:'',serviceCost:''}))},
                                         {key:'none', label:'없음', sub:'', on: formData.serviceType==='none' || !formData.serviceType, pick:()=>setFormData(prev=>({...prev,serviceType:'none',serviceSalePrice:'',serviceCost:''}))},
                                     ];
