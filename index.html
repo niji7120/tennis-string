@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="NIJI STRING">
     <meta name="theme-color" content="#4F46E5">
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>니지스트링 작업 관리</title>
    <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
@@ -48,6 +48,7 @@
             background: var(--gray-bg);
             color: var(--black);
         }
+        html, body { overflow-x: hidden; overscroll-behavior-x: none; }
         input, select, textarea { font-size: 16px !important; font-family: 'Pretendard', sans-serif; }
         button { min-height: 40px; touch-action: manipulation; font-family: 'Pretendard', sans-serif; }
 
@@ -425,7 +426,11 @@
             border-top: 1px solid rgba(0,0,0,0.08);
             display: flex; padding: 6px 0 env(safe-area-inset-bottom,8px);
             box-shadow: 0 -4px 20px rgba(0,0,0,0.08);
+            transform: translateZ(0); -webkit-transform: translateZ(0);
+            will-change: transform;
         }
+        /* 키보드가 올라오면 메뉴 숨김 (화면 중간으로 떠오르는 현상 방지) */
+        .bottom-nav.kb-open { display: none; }
         .nav-item {
             flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
             gap: 3px; padding: 6px 0;
@@ -1027,6 +1032,51 @@ const StringingApp = ({ sport, uid }) => {
         return ()=>vv.removeEventListener('resize', onR);
     },[]);
     // 스트링 입력칸을 누르면 화면 위쪽으로 올려서 목록이 보이게
+    // ── 키보드가 열렸는지 감지 (열리면 하단 메뉴 숨김) ──
+    const maxVvhRef = useRef(vvh);
+    if (vvh > maxVvhRef.current) maxVvhRef.current = vvh;
+    const keyboardOpen = vvh < maxVvhRef.current * 0.75;
+
+    // ── 좌우 스와이프로 메뉴 이동 ──
+    const TAB_ORDER = ['customers','monthly','products','coupons','strings','settings'];
+    const swipeRef = useRef(null);
+    const goTab = (mode) => {
+        setViewMode(mode); setShowForm(false);
+        if (mode==='customers') setSearchTerm('');
+    };
+    const canSwipeFrom = (el) => {
+        // 입력칸, 모달, 옆으로 스크롤되는 영역에서는 스와이프 안 함
+        if (document.querySelector('.modal-overlay')) return false;
+        let n = el;
+        while (n && n !== document.body) {
+            const tag = (n.tagName||'').toLowerCase();
+            if (tag==='input'||tag==='textarea'||tag==='select') return false;
+            if (n.scrollWidth > n.clientWidth + 2) {
+                const ox = window.getComputedStyle(n).overflowX;
+                if (ox==='auto'||ox==='scroll') return false;
+            }
+            n = n.parentElement;
+        }
+        return true;
+    };
+    const onSwipeStart = (e) => {
+        if (e.touches.length !== 1 || showForm || !canSwipeFrom(e.target)) { swipeRef.current = null; return; }
+        swipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    };
+    const onSwipeEnd = (e) => {
+        const st = swipeRef.current; swipeRef.current = null;
+        if (!st) return;
+        const dx = e.changedTouches[0].clientX - st.x;
+        const dy = e.changedTouches[0].clientY - st.y;
+        if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - st.t > 700) return;
+        const cur = viewMode==='yearly' ? 'monthly' : viewMode;
+        const i = TAB_ORDER.indexOf(cur);
+        if (i < 0) return;
+        const next = dx < 0 ? i + 1 : i - 1; // 왼쪽으로 밀면 다음, 오른쪽으로 밀면 이전
+        if (next < 0 || next >= TAB_ORDER.length) return;
+        goTab(TAB_ORDER[next]);
+        window.scrollTo(0, 0);
+    };
     const scrollFieldToTop = (e) => {
         const el = e.target.closest('.form-group') || e.target;
         setTimeout(()=>{ try{ el.scrollIntoView({behavior:'smooth', block:'start'}); }catch(err){} }, 350);
@@ -1065,6 +1115,9 @@ const StringingApp = ({ sport, uid }) => {
     const [serviceItems, setServiceItems] = useState(null); // 서비스 항목 { name, salePrice, costPrice }
     const [showSvcManage, setShowSvcManage] = useState(false);
     const [svcNewItem, setSvcNewItem] = useState({name:'', salePrice:'', costPrice:''});
+    const [stock, setStock] = useState({}); // 재고 { 'S_스트링키' | 'P_용품키' : 개수 }
+    const [stockTab, setStockTab] = useState('S'); // S=스트링, P=용품
+    const [stockEdit, setStockEdit] = useState(null); // { key, val }
     const [svcEditIdx, setSvcEditIdx] = useState(null); // 수정 중인 서비스 번호
     const [svcEditForm, setSvcEditForm] = useState({name:'', salePrice:'', costPrice:''});
     const [serviceCosts, setServiceCosts] = useState({}); // { grip900:원가, grip1400:원가, parking:원가 }
@@ -1218,6 +1271,10 @@ const StringingApp = ({ sport, uid }) => {
         const svcCostsRef = db.ref(dbPath(uid, sport, 'serviceCosts'));
         const svcCostsListener = snap => { setServiceCosts(snap.val() || {}); };
         svcCostsRef.on('value', svcCostsListener);
+        // 재고 구독
+        const stockRef = db.ref(dbPath(uid, sport, 'stock'));
+        const stockListener = snap => { setStock(snap.val() || {}); };
+        stockRef.on('value', stockListener);
         // 서비스 항목 구독
         const svcItemsRef = db.ref(dbPath(uid, sport, 'serviceItems'));
         const svcItemsListener = snap => { const v = snap.val(); setServiceItems(v==='none' ? [] : v ? (Array.isArray(v)?v:Object.values(v)).filter(Boolean) : null); };
@@ -1273,6 +1330,7 @@ const StringingApp = ({ sport, uid }) => {
             costsRef.off('value', costsListener);
             svcCostsRef.off('value', svcCostsListener);
             svcItemsRef.off('value', svcItemsListener);
+            stockRef.off('value', stockListener);
             productSalesRef.off('value', productSalesListener);
             productItemsRef.off('value', productItemsListener);
         };
@@ -1412,6 +1470,24 @@ const StringingApp = ({ sport, uid }) => {
             return true;
         } catch(e) { showSaveStatus('error'); showAlert('서비스 저장 실패: ' + e.message); return false; }
     };
+    // ── 재고 ──
+    const stockKey = (kind, name) => kind + '_' + toSafeKey(String(name||''));
+    // 재고에 등록된 것만 자동으로 줄어듦 (등록 안 한 건 그대로)
+    const adjustStock = async (kind, name, delta) => {
+        if (!name || !String(name).trim()) return;
+        try {
+            await db.ref(dbPath(uid, sport, 'stock')).child(stockKey(kind, name)).transaction(v => {
+                if (v === null || v === undefined) return; // 미등록 → 건드리지 않음
+                return Math.round(((Number(v)||0) + delta) * 10) / 10;
+            });
+        } catch(e) { console.error('재고 변경 실패', e); }
+    };
+    const setStockValue = async (key, val) => {
+        try {
+            await db.ref(dbPath(uid, sport, 'stock')).child(key).set(val === '' || val === null ? null : Math.round((Number(val)||0)*10)/10);
+        } catch(e) { showAlert('재고 저장 실패: ' + e.message); }
+    };
+    const LOW_STOCK = 2; // 이 개수 이하면 부족 표시
     // 서비스 원가 저장 / 현재 기본 원가 조회
     const saveServiceCost = async (type, cost) => {
         try {
@@ -1466,6 +1542,7 @@ const StringingApp = ({ sport, uid }) => {
             fbKey: editingProductSaleKey || null,
         };
         await saveProductSale(rec);
+        if (!editingProductSaleKey) await adjustStock('P', rec.productName.trim(), -(rec.qty||1));
         setShowProductSaleForm(false);
         setEditingProductSaleKey(null);
         setProductSaleForm({date:'', productName:'', salePrice:'', costPrice:'', qty:1, memo:''});
@@ -1591,6 +1668,11 @@ const StringingApp = ({ sport, uid }) => {
                 createdAt: baseTime + i,
             };
             await saveRecord(rec);
+            if (!existingRec) {
+                const q = parseInt(base.quantity)||1;
+                if (base.isHybrid && base.hybridString2) { await adjustStock('S', base.stringType, -q/2); await adjustStock('S', base.hybridString2, -q/2); }
+                else if (base.stringType) await adjustStock('S', base.stringType, -q);
+            }
         }
 
         // 쿠폰 사용 처리 (신규 등록일 때만)
@@ -2068,7 +2150,8 @@ const StringingApp = ({ sport, uid }) => {
     );
 
     return (
-        <div style={{maxWidth:'640px',margin:'0 auto'}}>
+        <div style={{maxWidth:'640px',margin:'0 auto',minHeight:'calc(100vh - 100px)',touchAction:'pan-y'}}
+             onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
             {/* ── 확인/알림 모달 ── */}
             {/* ── 관리자 PIN 모달 ── */}
             {showAdminModal && (
@@ -3633,6 +3716,66 @@ const StringingApp = ({ sport, uid }) => {
                         ))}
                     </div>
 
+                    {/* 재고 관리 */}
+                    {(()=>{
+                        const sNames = Object.keys(stringPrices).sort((a,b)=>a.localeCompare(b,'ko'));
+                        const pNames = productItems.map(p=>p.name);
+                        const lowList = [...sNames.map(n=>['S',n]), ...pNames.map(n=>['P',n])]
+                            .filter(([k,n])=>{ const v=stock[stockKey(k,n)]; return v!==undefined && v!==null && Number(v)<=LOW_STOCK; });
+                        const names = stockTab==='S' ? sNames : pNames;
+                        const tracked = names.filter(n=>stock[stockKey(stockTab,n)]!==undefined && stock[stockKey(stockTab,n)]!==null);
+                        const untracked = names.filter(n=>!tracked.includes(n));
+                        const row = (n) => {
+                            const key = stockKey(stockTab, n);
+                            const v = stock[key];
+                            const has = v!==undefined && v!==null;
+                            const low = has && Number(v)<=LOW_STOCK;
+                            const editing = stockEdit && stockEdit.key===key;
+                            return (
+                                <div key={key} style={{display:'flex',alignItems:'center',gap:'6px',padding:'9px 14px',borderBottom:'1px solid #F5F5F5',background:low?'#FEF2F2':'#fff'}}>
+                                    <div style={{flex:1,fontSize:'13px',fontWeight:700,color:'#111',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{low && '⚠️ '}{n}</div>
+                                    {editing ? (<>
+                                        <input type="number" inputMode="decimal" autoFocus value={stockEdit.val} onChange={e=>setStockEdit({key, val:e.target.value})} style={{width:'70px',padding:'7px',border:'2px solid #0D9488',borderRadius:'8px',fontSize:'14px',textAlign:'right'}}/>
+                                        <button type="button" onClick={async()=>{await setStockValue(key, stockEdit.val===''?0:stockEdit.val); setStockEdit(null);}} style={{padding:'7px 10px',background:'#0D9488',color:'#fff',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>💾 저장</button>
+                                        <button type="button" onClick={()=>setStockEdit(null)} style={{padding:'7px 8px',background:'#E5E7EB',color:'#6B7280',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>취소</button>
+                                    </>) : has ? (<>
+                                        <button type="button" onClick={()=>setStockValue(key, Number(v)-1)} style={{width:'32px',height:'32px',background:'#F3F4F6',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>−</button>
+                                        <button type="button" onClick={()=>setStockEdit({key, val:String(v)})} style={{minWidth:'54px',padding:'6px 4px',background:'#fff',border:'1px solid #E5E7EB',borderRadius:'8px',fontSize:'14px',fontWeight:800,color:low?'#DC2626':'#111',cursor:'pointer'}}>{Number(v).toLocaleString()}개</button>
+                                        <button type="button" onClick={()=>setStockValue(key, Number(v)+1)} style={{width:'32px',height:'32px',background:'#F0FDFA',color:'#0D9488',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>+</button>
+                                        <button type="button" onClick={()=>setConfirmModal({msg:`'${n}' 재고 관리를 그만할까요?\n(자동 차감도 멈춰요)`,onOk:async()=>{await setStockValue(key,null);setConfirmModal(null);},okLabel:'그만하기',cancelLabel:'취소'})} style={{width:'28px',height:'28px',background:'#FEF2F2',color:'#DC2626',border:'none',borderRadius:'8px',fontSize:'12px',cursor:'pointer'}}>✕</button>
+                                    </>) : (
+                                        <button type="button" onClick={()=>setStockEdit({key, val:''})} style={{padding:'6px 10px',background:'#F0FDFA',color:'#0D9488',border:'1px dashed #5EEAD4',borderRadius:'8px',fontSize:'12px',fontWeight:700,cursor:'pointer'}}>＋ 재고 등록</button>
+                                    )}
+                                </div>
+                            );
+                        };
+                        return (
+                            <div className="stat-card" style={{marginBottom:'12px'}}>
+                                <div className="section-header">
+                                    <span className="section-title">📦 재고 관리</span>
+                                    {lowList.length>0 && <span style={{fontSize:'11px',fontWeight:800,color:'#DC2626',background:'#FEE2E2',padding:'2px 8px',borderRadius:'20px'}}>⚠️ 부족 {lowList.length}개</span>}
+                                </div>
+                                {lowList.length>0 && (
+                                    <div style={{padding:'8px 14px',background:'#FEF2F2',fontSize:'12px',color:'#B91C1C',fontWeight:700,lineHeight:1.6}}>
+                                        주문 필요: {lowList.map(([k,n])=>`${n}(${stock[stockKey(k,n)]}개)`).join(', ')}
+                                    </div>
+                                )}
+                                <div style={{display:'flex',gap:'6px',padding:'10px 14px'}}>
+                                    {[['S','🎾 스트링'],['P','🛒 용품']].map(([k,l])=>(
+                                        <button key={k} type="button" onClick={()=>{setStockTab(k);setStockEdit(null);}} style={{flex:1,padding:'9px',borderRadius:'10px',border:'2px solid',borderColor:stockTab===k?'#0D9488':'#E5E7EB',background:stockTab===k?'#F0FDFA':'#F9FAFB',color:stockTab===k?'#0F766E':'#6B7280',fontWeight:800,fontSize:'13px',cursor:'pointer'}}>{l}</button>
+                                    ))}
+                                </div>
+                                <div style={{padding:'0 14px 8px',fontSize:'11px',color:'#9E9E9E',fontWeight:600}}>
+                                    💡 재고를 등록한 것만 {stockTab==='S'?'작업 등록할 때':'판매 등록할 때'} 자동으로 줄어요. 숫자를 누르면 직접 고칠 수 있어요.
+                                </div>
+                                {names.length===0 && <div className="empty-state" style={{padding:'16px'}}>{stockTab==='S'?'등록된 스트링이 없어요.':'용품 카탈로그에 먼저 용품을 추가해주세요.'}</div>}
+                                {tracked.map(row)}
+                                {untracked.length>0 && <div style={{padding:'8px 14px',fontSize:'11px',color:'#9E9E9E',fontWeight:700,background:'#FAFAFA'}}>재고 미등록 ({untracked.length})</div>}
+                                {untracked.map(row)}
+                            </div>
+                        );
+                    })()}
+
                     {/* 용품 카탈로그 */}
                     <div className="stat-card">
                         <div className="section-header">
@@ -3673,8 +3816,9 @@ const StringingApp = ({ sport, uid }) => {
                 </div>
             )}
 
-            {/* ══ 하단 고정 메뉴바 ══ */}
-            <div className="bottom-nav">
+            {/* ══ 하단 고정 메뉴바 (body에 직접 붙여 고정) ══ */}
+            {ReactDOM.createPortal(
+            <div className={`bottom-nav ${keyboardOpen?'kb-open':''}`}>
                 {/* 고객관리 */}
                 <button className={`nav-item ${viewMode==='customers'&&!showForm?'active':''}`}
                     onClick={()=>{setViewMode('customers');setShowForm(false);setSearchTerm('');}}>
@@ -3711,7 +3855,7 @@ const StringingApp = ({ sport, uid }) => {
                     <div className="nav-icon" style={viewMode==='settings'?{background:'linear-gradient(135deg,#0F766E,#0D9488)',boxShadow:'0 4px 12px rgba(13,148,136,0.4)'}:{}}>⚙️</div>
                     <span className="nav-label" style={viewMode==='settings'?{color:'#0F766E'}:{}}>설정</span>
                 </button>
-            </div>
+            </div>, document.body)}
         </div>
     );
 };
