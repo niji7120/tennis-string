@@ -1125,7 +1125,20 @@ const StringingApp = ({ sport, uid }) => {
     const [showAdminModal, setShowAdminModal] = useState(false);
     const [adminPinInput, setAdminPinInput] = useState('');
     const [adminPinError, setAdminPinError] = useState('');
-    const ADMIN_PIN = '1234'; // ← 원하는 번호로 바꾸세요
+    const [appSettings, setAppSettings] = useState({ adminPin:'1234', defaultCycle:60 });
+    const ADMIN_PIN = String(appSettings.adminPin || '1234');
+    const [pinForm, setPinForm] = useState({ cur:'', next:'' });
+    const [cycleDefaultInput, setCycleDefaultInput] = useState('');
+    useEffect(() => {
+        const ref = db.ref(`users/${uid}/appSettings`);
+        const fn = snap => setAppSettings(prev => ({ ...prev, ...(snap.val()||{}) }));
+        ref.on('value', fn);
+        return () => ref.off('value', fn);
+    }, [uid]);
+    const saveAppSetting = async (key, val) => {
+        try { await db.ref(`users/${uid}/appSettings/${key}`).set(val); showAlert('저장했어요.'); }
+        catch(e) { showAlert('저장 실패: ' + e.message); }
+    };
 
     const stringPrices = {...config.defaultStrings, ...customStrings};
 
@@ -1386,7 +1399,7 @@ const StringingApp = ({ sport, uid }) => {
 
     // 해당 고객의 교체주기 반환 (설정 없으면 기본 60일)
     const getCustomerCycle = (customerName) => {
-        return customerCycles[customerName] || 60;
+        return customerCycles[customerName] || (parseInt(appSettings.defaultCycle)||60);
     };
 
     // Firebase 키로 사용할 수 없는 특수문자(. # $ / [ ]) → 안전 문자로 변환
@@ -1488,12 +1501,7 @@ const StringingApp = ({ sport, uid }) => {
         } catch(e) { showAlert('재고 저장 실패: ' + e.message); }
     };
     const LOW_STOCK = 2; // 이 개수 이하면 부족 표시
-    // 서비스 원가 저장 / 현재 기본 원가 조회
-    const saveServiceCost = async (type, cost) => {
-        try {
-            await db.ref(dbPath(uid, sport, 'serviceCosts')).child(type).set(cost === '' ? null : Number(cost));
-        } catch(e) { showAlert('서비스 원가 저장 실패: ' + e.message); }
-    };
+    // 현재 기본 서비스 원가 조회
     const svcDefault = (type, shop) => (serviceCosts[type] !== undefined && serviceCosts[type] !== null && serviceCosts[type] !== '') ? serviceCosts[type] : defaultSvcCost(type, shop);
 
     // ── 용품 판매 CRUD ──────────────────────────
@@ -2028,34 +2036,32 @@ const StringingApp = ({ sport, uid }) => {
         return defaultSvcCost(r.serviceType, sp>0);
     };
 
+    // 작업 1건을 월별/연별 합계에 더하기 (월별·연별 공통)
+    const addRecordStats = (b, r) => {
+        const qty = parseInt(r.quantity)||1;
+        const sp = parseFloat(r.stringPrice)||0;
+        const sp2 = (r.isHybrid && r.hybridPrice2) ? (parseFloat(r.hybridPrice2)||0) : 0;
+        const hybridFee = r.isHybrid ? 2000 : 0;
+        b.total += (r.total||0);
+        b.count++;
+        b.stringTotal += ((r.isHybrid && r.hybridPrice2 ? (sp + sp2) / 2 : sp) + hybridFee) * qty;
+        b.laborTotal += (parseFloat(r.labor)||0) * qty;
+        b.extraTotal += (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
+        b.couponTotal += parseFloat(r.couponDiscount)||0;
+        const strCost = getStringCostPerSet(r);
+        const svcCostX = getSvcCost(r, qty, sp);
+        b.costTotal += strCost * qty + svcCostX;
+        b.stringCostTotal = (b.stringCostTotal||0) + strCost * qty;
+        b.svcCostTotal = (b.svcCostTotal||0) + svcCostX;
+        if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) b.svcSaleTotal = (b.svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
+    };
+
     const getMonthlyStats = () => {
         const map = {};
         records.forEach(r => {
             const m = r.date.substring(0,7);
             if (!map[m]) map[m]={month:m, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, costTotal:0, productTotal:0, productCostTotal:0, productCount:0};
-            const qty = parseInt(r.quantity)||1;
-            // 스트링비: 하이브리드면 두 스트링 단가 합산, 아니면 단일 단가 (x수량)
-            let sp = parseFloat(r.stringPrice)||0;
-            const sp2 = (r.isHybrid && r.hybridPrice2) ? (parseFloat(r.hybridPrice2)||0) : 0;
-            const hybridFee = r.isHybrid ? 2000 : 0;
-            const stringRev = ((r.isHybrid && r.hybridPrice2 ? (sp + sp2) / 2 : sp) + hybridFee) * qty;
-            const laborRev = (parseFloat(r.labor)||0) * qty;
-            const extraRev = (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
-            const couponDisc = parseFloat(r.couponDiscount)||0;
-            // total은 저장된 최종금액 사용 (쿠폰 할인 반영됨)
-            map[m].total += (r.total||0);
-            map[m].count++;
-            map[m].stringTotal += stringRev;
-            map[m].laborTotal += laborRev;
-            map[m].extraTotal += extraRev;
-            map[m].couponTotal += couponDisc;
-            // 원가 계산
-            const strCost = getStringCostPerSet(r);
-            const svcCostX = getSvcCost(r, qty, sp);
-            map[m].costTotal += strCost * qty + svcCostX;
-            map[m].stringCostTotal = (map[m].stringCostTotal||0) + strCost * qty;
-            map[m].svcCostTotal = (map[m].svcCostTotal||0) + svcCostX;
-            if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) map[m].svcSaleTotal = (map[m].svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
+            addRecordStats(map[m], r);
         });
         // 용품 판매 통계 합산
         productSales.forEach(p => {
@@ -2076,27 +2082,8 @@ const StringingApp = ({ sport, uid }) => {
         records.forEach(r => {
             const y = r.date.substring(0,4);
             if (!map[y]) map[y]={year:y, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, months:new Set(), costTotal:0, productTotal:0, productCostTotal:0};
-            const qty = parseInt(r.quantity)||1;
-            let sp = parseFloat(r.stringPrice)||0;
-            const sp2 = (r.isHybrid && r.hybridPrice2) ? (parseFloat(r.hybridPrice2)||0) : 0;
-            const hybridFee = r.isHybrid ? 2000 : 0;
-            const stringRev = ((r.isHybrid && r.hybridPrice2 ? (sp + sp2) / 2 : sp) + hybridFee) * qty;
-            const laborRev = (parseFloat(r.labor)||0) * qty;
-            const extraRev = (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
-            const couponDisc = parseFloat(r.couponDiscount)||0;
-            map[y].total += (r.total||0);
-            map[y].count++;
+            addRecordStats(map[y], r);
             map[y].months.add(r.date.substring(0,7));
-            map[y].stringTotal += stringRev;
-            map[y].laborTotal += laborRev;
-            map[y].extraTotal += extraRev;
-            map[y].couponTotal += couponDisc;
-            const strCost = getStringCostPerSet(r);
-            const svcCostX = getSvcCost(r, qty, sp);
-            map[y].costTotal += strCost * qty + svcCostX;
-            map[y].stringCostTotal = (map[y].stringCostTotal||0) + strCost * qty;
-            map[y].svcCostTotal = (map[y].svcCostTotal||0) + svcCostX;
-            if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) map[y].svcSaleTotal = (map[y].svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
         });
         productSales.forEach(p => {
             const y = p.date.substring(0,4);
@@ -2115,9 +2102,6 @@ const StringingApp = ({ sport, uid }) => {
     const displayRecords = searchTerm ? sortedRecords.filter(r=>matchChosung(r.name, searchTerm)) : sortedRecords;
 
     // ── 색상 클래스 ─────────────────────────────
-    const activeBtnClass = color==='green'?'bg-green-500 text-white':'bg-blue-500 text-white';
-    const ringClass = color==='green'?'focus:ring-green-500':'focus:ring-blue-500';
-    const hoverBgClass = color==='green'?'hover:bg-green-50':'hover:bg-blue-50';
     const statColor = color==='green'?'text-green-600':'text-blue-600';
 
     // ── 스트링 드롭다운 컴포넌트 ────────────────
@@ -3545,6 +3529,33 @@ const StringingApp = ({ sport, uid }) => {
                         </div>
                     </div>
 
+                    <div className="stat-card" style={{marginBottom:'12px'}}>
+                        <div className="section-header"><span className="section-title">👤 내 계정</span></div>
+                        <div style={{padding:'16px'}}>
+                            <p style={{fontSize:'13px',color:'#374151',fontWeight:700,marginBottom:'4px'}}>{firebase.auth().currentUser?.email||''}</p>
+                            <p style={{fontSize:'12px',color:'#6B7280',marginBottom:'12px'}}>지금 보는 종목: {sport==='badminton'?'🏸 배드민턴':'🎾 테니스'}</p>
+                            <button onClick={()=>setConfirmModal({msg:'로그아웃할까요?',okLabel:'로그아웃',cancelLabel:'취소',onOk:()=>{setConfirmModal(null);auth.signOut();}})} style={{width:'100%',padding:'12px',borderRadius:'12px',border:'1px solid #E5E7EB',background:'#fff',color:'#DC2626',fontSize:'14px',fontWeight:800,cursor:'pointer'}}>로그아웃</button>
+                        </div>
+                    </div>
+                    <div className="stat-card" style={{marginBottom:'12px'}}>
+                        <div className="section-header"><span className="section-title">⏱️ 기본 교체주기</span></div>
+                        <div style={{padding:'16px'}}>
+                            <p style={{fontSize:'12px',color:'#6B7280',marginBottom:'10px'}}>마지막 방문 후 이 날짜가 지나면 🔔 교체 알림이 떠요. 지금: <b>{parseInt(appSettings.defaultCycle)||60}일</b> (고객별 ⏱️ 설정이 있으면 그게 먼저예요)</p>
+                            <div style={{display:'flex',gap:'8px'}}>
+                                <input type="number" inputMode="numeric" min="1" value={cycleDefaultInput} onChange={e=>setCycleDefaultInput(e.target.value)} placeholder="예) 60" className="form-input" style={{flex:1}}/>
+                                <button onClick={()=>{const d=parseInt(cycleDefaultInput);if(!d||d<1){showAlert('1 이상의 숫자를 넣어주세요.');return;}saveAppSetting('defaultCycle',d);setCycleDefaultInput('');}} style={{padding:'0 18px',borderRadius:'12px',border:'none',background:'#0F766E',color:'#fff',fontWeight:800,cursor:'pointer'}}>저장</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="stat-card" style={{marginBottom:'12px'}}>
+                        <div className="section-header"><span className="section-title">🔒 관리자 PIN 변경</span></div>
+                        <div style={{padding:'16px'}}>
+                            <p style={{fontSize:'12px',color:'#6B7280',marginBottom:'10px'}}>원가·마진을 볼 때 쓰는 번호예요. 처음 번호는 1234예요.</p>
+                            <input type="password" inputMode="numeric" value={pinForm.cur} onChange={e=>setPinForm(p=>({...p,cur:e.target.value}))} placeholder="지금 PIN" className="form-input" style={{marginBottom:'8px'}}/>
+                            <input type="password" inputMode="numeric" value={pinForm.next} onChange={e=>setPinForm(p=>({...p,next:e.target.value}))} placeholder="새 PIN (숫자 4자리 이상)" className="form-input" style={{marginBottom:'10px'}}/>
+                            <button onClick={()=>{if(pinForm.cur!==ADMIN_PIN){showAlert('지금 PIN이 맞지 않아요.');return;}if(!/^\d{4,}$/.test(pinForm.next)){showAlert('새 PIN은 숫자 4자리 이상으로 넣어주세요.');return;}saveAppSetting('adminPin',pinForm.next);setPinForm({cur:'',next:''});}} style={{width:'100%',padding:'13px',borderRadius:'12px',border:'none',fontSize:'14px',fontWeight:800,cursor:'pointer',background:'#0F766E',color:'#fff'}}>PIN 바꾸기</button>
+                        </div>
+                    </div>
                     {/* 사용 설명서 - 별도 컴포넌트 사용 (IIFE 안에서 useState 쓰면 React 훅 규칙 위반) */}
                     <HelpSection />
                 </div>
@@ -3732,8 +3743,8 @@ const StringingApp = ({ sport, uid }) => {
                             const low = has && Number(v)<=LOW_STOCK;
                             const editing = stockEdit && stockEdit.key===key;
                             return (
-                                <div key={key} style={{display:'flex',alignItems:'center',gap:'6px',padding:'9px 14px',borderBottom:'1px solid #F5F5F5',background:low?'#FEF2F2':'#fff'}}>
-                                    <div style={{flex:1,fontSize:'13px',fontWeight:700,color:'#111',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{low && '⚠️ '}{n}</div>
+                                <div key={key} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px',padding:'9px 14px',borderBottom:'1px solid #F5F5F5',background:low?'#FEF2F2':'#fff'}}>
+                                    <div style={{flex:(has||editing)?'1 1 100%':1,fontSize:'13px',fontWeight:700,color:'#111',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{low && '⚠️ '}{n}</div>
                                     {editing ? (<>
                                         <input type="number" inputMode="decimal" autoFocus value={stockEdit.val} onChange={e=>setStockEdit({key, val:e.target.value})} style={{width:'70px',padding:'7px',border:'2px solid #0D9488',borderRadius:'8px',fontSize:'14px',textAlign:'right'}}/>
                                         <button type="button" onClick={async()=>{await setStockValue(key, stockEdit.val===''?0:stockEdit.val); setStockEdit(null);}} style={{padding:'7px 10px',background:'#0D9488',color:'#fff',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>💾 저장</button>
@@ -3742,7 +3753,9 @@ const StringingApp = ({ sport, uid }) => {
                                         <button type="button" onClick={()=>setStockValue(key, Number(v)-1)} style={{width:'32px',height:'32px',background:'#F3F4F6',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>−</button>
                                         <button type="button" onClick={()=>setStockEdit({key, val:String(v)})} style={{minWidth:'54px',padding:'6px 4px',background:'#fff',border:'1px solid #E5E7EB',borderRadius:'8px',fontSize:'14px',fontWeight:800,color:low?'#DC2626':'#111',cursor:'pointer'}}>{Number(v).toLocaleString()}개</button>
                                         <button type="button" onClick={()=>setStockValue(key, Number(v)+1)} style={{width:'32px',height:'32px',background:'#F0FDFA',color:'#0D9488',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>+</button>
-                                        <button type="button" onClick={()=>setConfirmModal({msg:`'${n}' 재고 관리를 그만할까요?\n(자동 차감도 멈춰요)`,onOk:async()=>{await setStockValue(key,null);setConfirmModal(null);},okLabel:'그만하기',cancelLabel:'취소'})} style={{width:'28px',height:'28px',background:'#FEF2F2',color:'#DC2626',border:'none',borderRadius:'8px',fontSize:'12px',cursor:'pointer'}}>✕</button>
+                                        <div style={{flex:1}}/>
+                                        <button type="button" onClick={()=>setStockEdit({key, val:String(v)})} style={{padding:'7px 10px',background:'#EFF6FF',color:'#2563EB',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>✏️ 수정</button>
+                                        <button type="button" onClick={()=>setConfirmModal({msg:`'${n}' 재고를 삭제할까요?\n(삭제하면 자동 차감도 멈춰요)`,onOk:async()=>{await setStockValue(key,null);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})} style={{padding:'7px 10px',background:'#FEF2F2',color:'#DC2626',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>🗑️ 삭제</button>
                                     </>) : (
                                         <button type="button" onClick={()=>setStockEdit({key, val:''})} style={{padding:'6px 10px',background:'#F0FDFA',color:'#0D9488',border:'1px dashed #5EEAD4',borderRadius:'8px',fontSize:'12px',fontWeight:700,cursor:'pointer'}}>＋ 재고 등록</button>
                                     )}
@@ -3766,7 +3779,7 @@ const StringingApp = ({ sport, uid }) => {
                                     ))}
                                 </div>
                                 <div style={{padding:'0 14px 8px',fontSize:'11px',color:'#9E9E9E',fontWeight:600}}>
-                                    💡 재고를 등록한 것만 {stockTab==='S'?'작업 등록할 때':'판매 등록할 때'} 자동으로 줄어요. 숫자를 누르면 직접 고칠 수 있어요.
+                                    💡 재고를 등록한 것만 {stockTab==='S'?'작업 등록할 때':'판매 등록할 때'} 자동으로 줄어요. ✏️ 수정으로 개수를 고치고, 🗑️ 삭제로 재고 등록을 지울 수 있어요.
                                 </div>
                                 {names.length===0 && <div className="empty-state" style={{padding:'16px'}}>{stockTab==='S'?'등록된 스트링이 없어요.':'용품 카탈로그에 먼저 용품을 추가해주세요.'}</div>}
                                 {tracked.map(row)}
