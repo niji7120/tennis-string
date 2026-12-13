@@ -1,0 +1,23 @@
+{
+ "name": "니지스트링 작업 관리",
+ "short_name": "NIJI PRO",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#111111",
+ "theme_color": "#4F46E5",
+ "icons": [
+  {
+   "src": "work-icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "work-icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  }
+ ]
+}

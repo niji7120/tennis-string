@@ -8,6 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="NIJI STRING">
     <meta name="theme-color" content="#4F46E5">
+    <link rel="manifest" href="manifest-work.json">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>니지스트링 작업 관리</title>
@@ -48,7 +49,7 @@
             background: var(--gray-bg);
             color: var(--black);
         }
-        html, body { overflow-x: hidden; overscroll-behavior-x: none; }
+        html, body { overflow-x: hidden; overscroll-behavior: none; }
         input, select, textarea { font-size: 16px !important; font-family: 'Pretendard', sans-serif; }
         button { min-height: 40px; touch-action: manipulation; font-family: 'Pretendard', sans-serif; }
 
@@ -931,11 +932,11 @@ const HELP_SECTIONS = [
         {q:'월별/연도별 매출을 볼 수 있나요?', a:'매출통계 탭을 누르면 월별 매출이 기본으로 보여요. 위쪽 버튼으로 📅 월별 / 📈 연도별 전환이 가능해요.'},
         {q:'통계에서 뭘 볼 수 있나요?', a:'스트링비 합계, 공임비 합계, 추가작업비 합계를 따로 확인할 수 있어요. 월별 작업 건수도 표시돼요.'},
     ]},
-    { key:'strings', icon:'🎯', title:'스트링 탭', items:[
+    { key:'strings', icon:'🎯', title:'설정 → 스트링', items:[
         {q:'스트링 목록은 어디서 관리하나요?', a:'아래 탭 메뉴에서 🎯 스트링을 누르면 스트링 목록 화면이 나와요. 여기서 스트링 이름과 가격을 등록·수정·삭제할 수 있어요.'},
         {q:'스트링을 추가하려면?', a:'➕ 새 스트링 추가 버튼을 누르면 이름과 가격 입력창이 떠요. 입력 후 저장하면 등록 폼에서 선택 가능해져요.'},
     ]},
-    { key:'coupon', icon:'🎫', title:'쿠폰 탭', items:[
+    { key:'coupon', icon:'🎫', title:'설정 → 쿠폰', items:[
         {q:'쿠폰은 어떻게 만드나요?', a:'쿠폰 탭에서 ➕ 1장 등록(직접 입력) 또는 🎟️ 일괄 발행(여러 장 한번에)을 선택할 수 있어요.'},
         {q:'쿠폰을 고객한테 어떻게 보내나요?', a:'쿠폰 목록에서 💬 복사 버튼을 누르면 카카오톡에 붙여넣기 할 수 있는 메시지가 복사돼요.'},
         {q:'작업 등록 시 쿠폰을 적용하려면?', a:'등록 폼 아래쪽에 쿠폰번호 입력창이 있어요. 번호를 입력하고 적용 버튼을 누르면 할인 금액이 자동으로 반영돼요.'},
@@ -1038,7 +1039,7 @@ const StringingApp = ({ sport, uid }) => {
     const keyboardOpen = vvh < maxVvhRef.current * 0.75;
 
     // ── 좌우 스와이프로 메뉴 이동 ──
-    const TAB_ORDER = ['customers','monthly','products','coupons','strings','settings'];
+    const TAB_ORDER = ['customers','monthly','products','settings'];
     const swipeRef = useRef(null);
     const goTab = (mode) => {
         setViewMode(mode); setShowForm(false);
@@ -1069,7 +1070,7 @@ const StringingApp = ({ sport, uid }) => {
         const dx = e.changedTouches[0].clientX - st.x;
         const dy = e.changedTouches[0].clientY - st.y;
         if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - st.t > 700) return;
-        const cur = viewMode==='yearly' ? 'monthly' : viewMode;
+        const cur = viewMode==='yearly' ? 'monthly' : (viewMode==='coupons'||viewMode==='strings') ? 'settings' : viewMode;
         const i = TAB_ORDER.indexOf(cur);
         if (i < 0) return;
         const next = dx < 0 ? i + 1 : i - 1; // 왼쪽으로 밀면 다음, 오른쪽으로 밀면 이전
@@ -1096,6 +1097,8 @@ const StringingApp = ({ sport, uid }) => {
     const [customerCycles, setCustomerCycles] = useState({}); // { 고객명: 일수 }
 
     // ── 용품 판매 관련 State ─────────────────────
+    const [productTab, setProductTab] = useState('sales');
+    const [buyItems, setBuyItems] = useState([]); // 작업과 함께 산 용품
     const [productSales, setProductSales] = useState([]); // 용품 판매 기록
     const [productItems, setProductItems] = useState([]); // 용품 카탈로그 (이름, 원가, 판매가)
     const [showProductSaleForm, setShowProductSaleForm] = useState(false);
@@ -1150,6 +1153,7 @@ const StringingApp = ({ sport, uid }) => {
         quantity:1, tension:'',
         isHybrid:false, hybridString2:'', hybridPrice2:'',
         phone:'',
+        gifts: [],
         serviceType: 'none', // 'grip900' | 'grip1400' | 'parking' | 'custom' | 'none'
         serviceCustomAmount: '',
         serviceCustomName: '',
@@ -1540,6 +1544,7 @@ const StringingApp = ({ sport, uid }) => {
         if (!productSaleForm.productName.trim() || !productSaleForm.salePrice) { showAlert('용품명과 판매가를 입력해주세요.'); return; }
         const rec = {
             ...productSaleForm,
+            customerName: (productSaleForm.customerName||'').trim(),
             qty: parseInt(productSaleForm.qty)||1,
             salePrice: parseFloat(productSaleForm.salePrice)||0,
             costPrice: parseFloat(productSaleForm.costPrice)||0,
@@ -1644,10 +1649,14 @@ const StringingApp = ({ sport, uid }) => {
             ? [pickRacketFields(formData)]
             : [...pendingRackets.map(({amount, ...rest})=>rest), pickRacketFields(formData)];
         const discount = appliedCoupon ? (parseFloat(appliedCoupon.discount)||0) : (existingRec ? (parseFloat(existingRec.couponDiscount)||0) : 0);
-        // 서비스 원가 (자루당). 비워두면 기본값
-        const svcCostVal = formData.serviceType==='none' ? ''
-            : (formData.serviceCost!=='' ? String(formData.serviceCost)
-            : String(svcDefault(formData.serviceType, (parseFloat(formData.stringPrice)||0)>0)));
+        // 증정(그립·주차권)은 방문 1건의 첫 라켓에만 기록
+        const gifts = (formData.gifts||[]).filter(g=>g.qty>0).map(g=> g.key==='custom'
+            ? {...g, name:(g.name||'').trim()||'직접입력', price:g.price||'', cost: g.cost!=='' ? g.cost : String(svcDefault('custom', false) || 0)}
+            : g);
+        const giftCount = gifts.reduce((a,g)=>a+g.qty,0);
+        const giftMax = Math.max(list.reduce((a,x)=>a+(parseInt(x.quantity)||1),0),
+            (existingRec?.gifts||[]).reduce((a,g)=>a+g.qty,0));
+        if (giftCount > giftMax) { showAlert(`증정은 라켓 수(${giftMax}개)까지만 가능해요. 개수를 줄여주세요.`); return; }
         const baseTime = existingRec?.createdAt || Date.now();
         for (let i=0; i<list.length; i++) {
             const first = i===0;
@@ -1658,15 +1667,12 @@ const StringingApp = ({ sport, uid }) => {
             const works = first ? cleanExtras : [];       // 추가작업·쿠폰은 첫 자루에만
             const rawTotal = calcTotal(base, works);
             const total = first ? Math.max(0, rawTotal - discount) : rawTotal;
-            const svcType = (!first && formData.serviceType==='parking') ? 'none' : formData.serviceType; // 주차권은 1회만
             const rec = {
                 ...base,
                 ...(snap1!==undefined && snap1!==null ? {stringCost1: snap1} : {}),
                 ...(snap2!==undefined && snap2!==null ? {stringCost2: snap2} : {}),
-                serviceType: svcType,
-                serviceCost: svcType==='none' ? '' : svcCostVal,
-                serviceCustomAmount: svcType==='custom' ? svcCostVal : (formData.serviceCustomAmount||''),
-                serviceSalePrice: svcType!=='none' ? (formData.serviceSalePrice||'') : '',
+                gifts: first ? gifts : [],
+                serviceType: 'none', serviceCost: '', serviceCustomAmount: '', serviceCustomName: '', serviceSalePrice: '',
                 fbKey: first ? (existingRec?.fbKey || null) : null,
                 id: first ? (existingRec?.id || null) : null,
                 extraWorks: works,
@@ -1683,6 +1689,17 @@ const StringingApp = ({ sport, uid }) => {
             }
         }
 
+        // 함께 구매한 용품 → 용품판매에 손님 이름으로 저장
+        if (!editingId) {
+            for (const [i,b] of buyItems.entries()) {
+                const price = parseFloat(b.salePrice)||0, cost = parseFloat(b.costPrice)||0;
+                await saveProductSale({date: formData.date || getTodayKST(), customerName: formData.name.trim(),
+                    productName: b.productName, qty: b.qty, salePrice: price, costPrice: cost,
+                    total: price*b.qty, totalCost: cost*b.qty, memo:'', createdAt: Date.now()+i, fbKey: null});
+                await adjustStock('P', b.productName.trim(), -b.qty);
+            }
+        }
+
         // 쿠폰 사용 처리 (신규 등록일 때만)
         if (appliedCoupon && !appliedCoupon.isNiji && !editingId) {
             const updated = {...appliedCoupon, used:true, usedDate:getTodayKST(), usedFor:formData.name};
@@ -1696,6 +1713,7 @@ const StringingApp = ({ sport, uid }) => {
 
     const resetForm = () => {
         setPendingRackets([]);
+        setBuyItems([]);
         const name = formData.name;
         setFormData({...makeEmptyForm(), name});
         setShowForm(false);
@@ -1716,6 +1734,7 @@ const StringingApp = ({ sport, uid }) => {
             hybridString2: rec.hybridString2||'',
             hybridPrice2: rec.hybridPrice2||'',
             phone: rec.phone||'',
+            gifts: rec.gifts || oldToGifts(rec),
             serviceType: rec.serviceType||'none',
             serviceCustomAmount: rec.serviceCustomAmount||'',
             serviceCustomName: rec.serviceCustomName||'',
@@ -1770,12 +1789,23 @@ const StringingApp = ({ sport, uid }) => {
                 hybridString2: last.hybridString2||'',
                 hybridPrice2: last.hybridString2 ? getLatestPrice(last.hybridString2, last.hybridPrice2||'') : (last.hybridPrice2||''),
                 phone: last.phone||'',
-                serviceType: 'none', serviceCost: '', serviceCustomAmount: '', serviceCustomName: '', serviceSalePrice: '',
+                gifts: [], serviceType: 'none', serviceCost: '', serviceCustomAmount: '', serviceCustomName: '', serviceSalePrice: '',
             });
         } else {
             setFormData(prev=>({...prev, name}));
         }
         setShowNameDropdown(false);
+    };
+
+    // 지난 작업 그대로 새 작업 열기
+    const handleRepeat = (r) => {
+        setEditingId(null); setPendingRackets([]); setBuyItems([]);
+        setFormData({...makeEmptyForm(), date: getTodayKST(), name: r.name, phone: r.phone||'',
+            racket: r.racket||'', pattern: r.pattern||'', tension: r.tension||'',
+            stringType: r.stringType||'', stringPrice: getLatestPrice(r.stringType, r.stringPrice),
+            labor: r.labor, quantity: 1, isHybrid: r.isHybrid||false, hybridString2: r.hybridString2||'',
+            hybridPrice2: r.hybridString2 ? getLatestPrice(r.hybridString2, r.hybridPrice2||'') : ''});
+        setViewMode('customers'); setShowForm(true); window.scrollTo(0,0);
     };
 
     const handleNameChange = (name) => {
@@ -2029,11 +2059,24 @@ const StringingApp = ({ sport, uid }) => {
 
     // 서비스 원가 계산 (새 기록: 자루당 원가 × 수량, 주차권은 1회 / 예전 기록: 기존 방식)
     const getSvcCost = (r, qty, sp) => {
+        if (r.gifts) return r.gifts.reduce((a,g)=>a+(parseFloat(g.cost)||0)*g.qty,0);
         if (!r.serviceType || r.serviceType==='none') return 0;
         if (r.serviceCost!==undefined && r.serviceCost!=='' && r.serviceCost!==null)
             return (parseFloat(r.serviceCost)||0) * (r.serviceType==='parking' ? 1 : qty);
         if (r.serviceType==='custom') return parseFloat(r.serviceCustomAmount)||0;
         return defaultSvcCost(r.serviceType, sp>0);
+    };
+
+    // 예전 서비스 기록 → 증정 목록
+    const oldToGifts = (r) => {
+        const t = r.serviceType;
+        if (!t || t==='none') return [];
+        const perVisit = t==='parking' || (t==='custom' && (r.serviceCost===undefined || r.serviceCost===''));
+        const qty = perVisit ? 1 : (parseInt(r.quantity)||1);
+        const cost = getSvcCost({...r, gifts:undefined}, 1, parseFloat(r.stringPrice)||0);
+        const name = t==='parking' ? '주차권 1시간' : (r.serviceCustomName || (t==='custom' ? '직접입력' : '그립'));
+        const key = t==='parking' ? 'parking' : (t==='custom' && r.serviceCustomName ? 'i_'+r.serviceCustomName : 'custom');
+        return [{key, name, qty, price:String(r.serviceSalePrice||''), cost:String(cost)}];
     };
 
     // 작업 1건을 월별/연별 합계에 더하기 (월별·연별 공통)
@@ -2053,7 +2096,8 @@ const StringingApp = ({ sport, uid }) => {
         b.costTotal += strCost * qty + svcCostX;
         b.stringCostTotal = (b.stringCostTotal||0) + strCost * qty;
         b.svcCostTotal = (b.svcCostTotal||0) + svcCostX;
-        if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) b.svcSaleTotal = (b.svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
+        if (r.gifts) b.svcSaleTotal = (b.svcSaleTotal||0) + r.gifts.reduce((a,g)=>a+(parseFloat(g.price)||0)*g.qty,0);
+        else if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) b.svcSaleTotal = (b.svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
     };
 
     const getMonthlyStats = () => {
@@ -2409,7 +2453,7 @@ const StringingApp = ({ sport, uid }) => {
                     <div className="search-row" style={{padding:0,marginBottom:'8px'}}>
                         <input type="text" placeholder="🔍  고객 검색..." value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}
                             className="search-input"/>
-                        <button onClick={()=>{if(showForm&&editingId){resetForm();}else{setShowForm(!showForm);}if(!showForm){setEditingId(null);setFormData(makeEmptyForm());setExtraWorks([]);setShowExtraSection(false);setAppliedCoupon(null);setCouponInput(''); setNijiCpn(NIJI_CPN_EMPTY);setCouponMsg('');} }}
+                        <button onClick={()=>{if(showForm&&editingId){resetForm();}else{setShowForm(!showForm);}if(!showForm){setEditingId(null);setBuyItems([]);setFormData(makeEmptyForm());setExtraWorks([]);setShowExtraSection(false);setAppliedCoupon(null);setCouponInput(''); setNijiCpn(NIJI_CPN_EMPTY);setCouponMsg('');} }}
                             className={`add-btn ${showForm?'add-btn-cancel':(color==='green'?'add-btn-green':'add-btn-blue')}`}>
                             {showForm?'✕ 취소':'➕ 등록'}
                         </button>
@@ -2625,9 +2669,7 @@ const StringingApp = ({ sport, uid }) => {
                                                         const ok = await saveServiceItems(u);
                                                         if(ok){
                                                             // 지금 작성중인 작업에 이 서비스가 선택돼 있으면 같이 바꿔줌
-                                                            if(formData.serviceType==='custom' && formData.serviceCustomName===it.name)
-                                                                setFormData(prev=>({...prev,serviceCustomName:newIt.name,serviceSalePrice:String(newIt.salePrice),serviceCost:String(newIt.costPrice)}));
-                                                            setSvcEditIdx(null);
+                                                                                                                        setSvcEditIdx(null);
                                                         }
                                                     }} style={{flex:2,padding:'10px',background:'#4F46E5',color:'#fff',border:'none',borderRadius:'10px',fontWeight:800,cursor:'pointer'}}>💾 저장</button>
                                                 </div>
@@ -2659,60 +2701,51 @@ const StringingApp = ({ sport, uid }) => {
                                 </div>
                             )}
 
-                            <div style={{display:'flex',gap:'6px',marginTop:'6px',flexWrap:'wrap'}}>
-                                {(()=>{
-                                    const isCatalog = formData.serviceType==='custom' && svcList.some(x=>x.type!=='parking' && x.name===formData.serviceCustomName);
-                                    const opts = [
-                                        ...svcList.map(it=> it.type==='parking'
-                                            ? ({key:'parking', label:'🅿️ '+it.name, sub:(Number(it.salePrice)||0)>0?(Number(it.salePrice)).toLocaleString()+'원':'', on: formData.serviceType==='parking',
-                                                pick:()=>setFormData(prev=>({...prev,serviceType:'parking',serviceCustomName:'',serviceSalePrice:String(it.salePrice||''),serviceCost:String(it.costPrice||0)}))})
-                                            : ({key:'i_'+it.name, label:'🎁 '+it.name, sub:(Number(it.salePrice)||0).toLocaleString()+'원', on: formData.serviceType==='custom' && formData.serviceCustomName===it.name,
-                                                pick:()=>setFormData(prev=>({...prev,serviceType:'custom',serviceCustomName:it.name,serviceSalePrice:String(it.salePrice||0),serviceCost:String(it.costPrice||0)}))})),
-                                        {key:'custom', label:'✏️ 직접입력', sub:'', on: formData.serviceType==='custom' && !isCatalog, pick:()=>setFormData(prev=>({...prev,serviceType:'custom',serviceCustomName:'',serviceSalePrice:'',serviceCost:''}))},
-                                        {key:'none', label:'없음', sub:'', on: formData.serviceType==='none' || !formData.serviceType, pick:()=>setFormData(prev=>({...prev,serviceType:'none',serviceSalePrice:'',serviceCost:''}))},
-                                    ];
-                                    // 예전 기록(그립 900/1,400) 수정할 때 표시
-                                    if (formData.serviceType==='grip900'||formData.serviceType==='grip1400'||formData.serviceType==='grip')
-                                        opts.unshift({key:'old', label:'🎾 예전 그립', sub:'', on:true, pick:()=>{}});
-                                    return opts.map(opt=>(
-                                        <button key={opt.key} type="button" onClick={opt.pick}
-                                            style={{
-                                                flex:'1 1 calc(33% - 6px)', minWidth:'70px', padding:'8px 4px', borderRadius:'10px', border:'2px solid',
-                                                borderColor: opt.on ? '#4F46E5' : '#E5E7EB',
-                                                background: opt.on ? '#EEF2FF' : '#F9FAFB',
-                                                color: opt.on ? '#4F46E5' : '#6B7280',
-                                                fontWeight: opt.on ? 800 : 500,
-                                                fontSize:'12px', cursor:'pointer',
-                                            }}>
-                                            {opt.label}
-                                            {opt.sub && <div style={{fontSize:'10px',marginTop:'2px',color:'#9CA3AF',fontWeight:400}}>{opt.sub}</div>}
-                                        </button>
-                                    ));
-                                })()}
-                            </div>
-                            {formData.serviceType==='custom' && (
-                                <div style={{marginTop:'8px',display:'flex',gap:'6px'}}>
-                                    <input type="text" placeholder="서비스명 (예: 스포니그립 증정)"
-                                        value={formData.serviceCustomName||''}
-                                        onChange={e=>setFormData(prev=>({...prev,serviceCustomName:e.target.value}))}
-                                        className="form-input" style={{flex:2,marginBottom:0}}/>
-                                    <input type="number" placeholder="판매가"
-                                        value={formData.serviceSalePrice||''}
-                                        onChange={e=>setFormData(prev=>({...prev,serviceSalePrice:e.target.value}))}
-                                        className="form-input" style={{flex:1,marginBottom:0}}/>
-                                    {adminUnlocked && (
-                                        <input type="number" placeholder="🔒 원가"
-                                            value={formData.serviceCost}
-                                            onChange={e=>setFormData(prev=>({...prev,serviceCost:e.target.value}))}
-                                            className="form-input" style={{flex:1,marginBottom:0}}/>
-                                    )}
-                                </div>
-                            )}
-                            {formData.serviceType && formData.serviceType!=='none' && (
-                                <p style={{fontSize:'11px',color:'#9E9E9E',marginTop:'4px'}}>
-                                    {formData.serviceType==='parking' ? '🅿️ 주차권은 방문 1회만 원가에 들어가요' : '여러 자루면 자루마다 적용돼요 (× 자루 수)'}
-                                </p>
-                            )}
+                            {(()=>{
+                                const gifts = formData.gifts||[];
+                                const rackets = pendingRackets.reduce((a,x)=>a+(parseInt(x.quantity)||1),0) + (parseInt(formData.quantity)||1);
+                                const saved = editingId ? (records.find(r=>r.fbKey===editingId)?.gifts||[]).reduce((a,g)=>a+g.qty,0) : 0;
+                                const max = Math.max(rackets, saved);
+                                const used = gifts.reduce((a,g)=>a+g.qty,0);
+                                const opts = svcList.map(it=>({key: it.type==='parking'?'parking':'i_'+it.name, name:it.name, price:String(it.salePrice||''), cost:String(it.costPrice||0)}));
+                                gifts.forEach(g=>{ if(g.key!=='custom' && !opts.some(o=>o.key===g.key)) opts.push(g); });
+                                opts.push({key:'custom', name:'직접입력', price:'', cost:''});
+                                const change = (o,d) => setFormData(prev=>{
+                                    const list = prev.gifts||[];
+                                    const cur = list.find(g=>g.key===o.key);
+                                    const qty = (cur?cur.qty:0)+d;
+                                    if (qty<=0) return {...prev, gifts:list.filter(g=>g.key!==o.key)};
+                                    const item = cur ? {...cur, qty} : {key:o.key, name:o.key==='custom'?'':o.name, price:o.price, cost:o.cost, qty};
+                                    return {...prev, gifts: cur ? list.map(g=>g.key===o.key?item:g) : [...list, item]};
+                                });
+                                const edit = (field,v) => setFormData(prev=>({...prev, gifts:(prev.gifts||[]).map(g=>g.key==='custom'?{...g,[field]:v}:g)}));
+                                const custom = gifts.find(g=>g.key==='custom');
+                                const btn = (off) => ({width:'36px',height:'36px',borderRadius:'10px',border:'1px solid #E5E7EB',background:'#fff',color:off?'#D1D5DB':'#4F46E5',fontSize:'18px',fontWeight:800,cursor:'pointer'});
+                                return (
+                                    <div style={{marginTop:'6px'}}>
+                                        <div style={{fontSize:'12px',fontWeight:700,color:used>max?'#DC2626':'#4F46E5',marginBottom:'4px'}}>라켓 {rackets}자루 · 증정 {used} / {max}개</div>
+                                        {opts.map(o=>{
+                                            const n = gifts.find(g=>g.key===o.key)?.qty||0;
+                                            return (
+                                                <div key={o.key} style={{display:'flex',alignItems:'center',gap:'8px',padding:'4px 0'}}>
+                                                    <span style={{flex:1,fontSize:'13px',fontWeight:n?800:500,color:n?'#111':'#6B7280'}}>{o.key==='parking'?'🅿️':o.key==='custom'?'✏️':'🎁'} {o.name}</span>
+                                                    <button type="button" disabled={!n} onClick={()=>change(o,-1)} style={btn(!n)}>－</button>
+                                                    <span style={{width:'22px',textAlign:'center',fontWeight:800}}>{n}</span>
+                                                    <button type="button" disabled={used>=max} onClick={()=>change(o,1)} style={btn(used>=max)}>＋</button>
+                                                </div>
+                                            );
+                                        })}
+                                        {custom && (
+                                            <div style={{display:'flex',gap:'6px',marginTop:'6px'}}>
+                                                <input type="text" placeholder="서비스명" value={custom.name} onChange={e=>edit('name',e.target.value)} className="form-input" style={{flex:2,minWidth:0,marginBottom:0}}/>
+                                                <input type="number" placeholder="1개 판매가" value={custom.price} onChange={e=>edit('price',e.target.value)} className="form-input" style={{flex:1,minWidth:0,marginBottom:0}}/>
+                                                {adminUnlocked && <input type="number" placeholder="🔒 1개 원가" value={custom.cost} onChange={e=>edit('cost',e.target.value)} className="form-input" style={{flex:1,minWidth:0,marginBottom:0}}/>}
+                                            </div>
+                                        )}
+                                        <p style={{fontSize:'11px',color:'#9E9E9E',marginTop:'4px'}}>1자루당 그립 또는 주차권 1개까지 (덜 드려도 돼요)</p>
+                                    </div>
+                                );
+                            })()}
                         </div>
 
                         {/* 쿠폰 */}
@@ -2799,6 +2832,32 @@ const StringingApp = ({ sport, uid }) => {
                             )}
                         </div>
 
+                        {/* 함께 구매한 용품 */}
+                        {!editingId && (
+                            <div className="form-group">
+                                <label className="form-label">🛍️ 용품 구매 (있을 때만)</label>
+                                <select className="form-input" value="" onChange={e=>{
+                                    const p = productItems[Number(e.target.value)];
+                                    if (!p) return;
+                                    setBuyItems(prev=> prev.some(b=>b.productName===p.name)
+                                        ? prev.map(b=>b.productName===p.name?{...b,qty:b.qty+1}:b)
+                                        : [...prev, {productName:p.name, salePrice:p.salePrice, costPrice:p.costPrice, qty:1}]);
+                                }}>
+                                    <option value="">{productItems.length?'용품 선택':'용품 탭에서 용품을 먼저 등록하세요'}</option>
+                                    {productItems.map((p,i)=><option key={i} value={i}>{p.name} ({(Number(p.salePrice)||0).toLocaleString()}원)</option>)}
+                                </select>
+                                {buyItems.map(b=>(
+                                    <div key={b.productName} style={{display:'flex',alignItems:'center',gap:'8px',padding:'6px 0',fontSize:'13px'}}>
+                                        <span style={{flex:1,fontWeight:700}}>{b.productName} × {b.qty}</span>
+                                        <span>{((Number(b.salePrice)||0)*b.qty).toLocaleString()}원</span>
+                                        <button type="button" onClick={()=>setBuyItems(prev=>prev.flatMap(x=>x.productName!==b.productName?[x]:(x.qty>1?[{...x,qty:x.qty-1}]:[])))}
+                                            style={{width:'32px',height:'32px',borderRadius:'8px',border:'1px solid #E5E7EB',background:'#fff',cursor:'pointer'}}>－</button>
+                                    </div>
+                                ))}
+                                {buyItems.length>0 && <div style={{textAlign:'right',fontSize:'13px',fontWeight:800,color:'#0F766E'}}>용품 합계 {buyItems.reduce((a,b)=>a+(Number(b.salePrice)||0)*b.qty,0).toLocaleString()}원 (아래 작업 금액과 별도)</div>}
+                            </div>
+                        )}
+
                         {/* 합계 */}
                         <div className={`total-box ${color==='blue'?'blue':''}`}>
                             <span className="total-box-label">💰 예상 금액{!editingId&&pendingRackets.length>0?` (${pendingRackets.length+1}자루)`:''}</span>
@@ -2872,6 +2931,7 @@ const StringingApp = ({ sport, uid }) => {
                             const latest = sorted[0];
                             const history = sorted.slice(1);
                             const visitCount = new Set(recs.map(x=>x.date)).size;
+                            const buys = productSales.filter(p=>p.customerName===name).sort((a,b)=>b.date.localeCompare(a.date));
                             const isOpen = expandedCustomers[name];
                             const daysSince = latest.date ? Math.floor((new Date()-new Date(latest.date))/(1000*60*60*24)) : 0;
                             const isVIP = visitCount >= 5;
@@ -2890,7 +2950,7 @@ const StringingApp = ({ sport, uid }) => {
                                                 {needsReplace && <span className="replace-alert">🔔 교체알림</span>}
                                             </div>
                                             <div style={{fontSize:'11px',color:'rgba(255,255,255,0.55)',marginTop:'3px',fontWeight:600}}>
-                                                🎾 라켓 {recs.reduce((a,x)=>a+(parseInt(x.quantity)||0),0)}개 · 방문 {visitCount}회 · 최근 {latest.date}
+                                                🎾 라켓 {recs.reduce((a,x)=>a+(parseInt(x.quantity)||0),0)}개 · 방문 {visitCount}회 · 최근 {latest.date}{buys.length>0?` · 🛍️ 용품 ${buys.reduce((a,p)=>a+(p.qty||1),0)}개`:''}
                                                 {customerCycles[name] && <span style={{marginLeft:'6px',background:'rgba(251,191,36,0.25)',color:'#FCD34D',padding:'1px 7px',borderRadius:'12px',fontSize:'10px',fontWeight:800}}>⏱ {customerCycles[name]}일</span>}
                                             </div>
                                         </div>
@@ -2901,10 +2961,24 @@ const StringingApp = ({ sport, uid }) => {
                                             <button onClick={e=>{e.stopPropagation();handleDelete(latest);}} className="card-action-btn">🗑️</button>
                                         </div>
                                     </div>
+                                    {isOpen && buys.length>0 && (
+                                        <div style={{padding:'10px 14px',borderBottom:'1px solid #F0F0F0',fontSize:'12px'}}>
+                                            <div style={{fontWeight:800,color:'#0F766E',marginBottom:'4px'}}>🛍️ 용품 구매</div>
+                                            {buys.map(p=><div key={p.fbKey} style={{display:'flex',justifyContent:'space-between',padding:'2px 0'}}><span>{p.date} · {p.productName} × {p.qty||1}</span><span>{(p.total||0).toLocaleString()}원</span></div>)}
+                                        </div>
+                                    )}
 
                                     {/* ── 펼쳤을 때만 상세 내용 표시 ── */}
                                     {isOpen && (
                                         <div>
+                                            <div style={{padding:'10px 14px 0'}}>
+                                                {[...new Map(recs.filter(x=>x.date===latest.date).map(x=>[[x.racket,x.stringType,x.hybridString2,x.tension].join('|'),x])).values()].map(x=>(
+                                                    <button key={x.fbKey||x.id} type="button" onClick={()=>handleRepeat(x)}
+                                                        style={{display:'block',width:'100%',marginBottom:'6px',padding:'11px',background:'#EFF6FF',color:'#2563EB',border:'none',borderRadius:'10px',fontSize:'13px',fontWeight:800,cursor:'pointer'}}>
+                                                        🔁 지난번처럼 · {x.racket||'라켓'} / {x.stringType}{x.tension?` / ${x.tension}`:''}
+                                                    </button>
+                                                ))}
+                                            </div>
                                             {/* 최근 작업 */}
                                             <div className="customer-card-body">
                                                 <div style={{fontSize:'11px',fontWeight:800,color:'#bbb',marginBottom:'8px',textTransform:'uppercase',letterSpacing:'0.5px'}}>📋 최근 작업</div>
@@ -2986,6 +3060,7 @@ const StringingApp = ({ sport, uid }) => {
                                                                 <div className="card-row"><span className="card-label">스트링</span><span style={{fontSize:'11px',color:'#111',fontWeight:600,flex:1}}>{r.stringType}{r.isHybrid&&r.hybridString2&&<span style={{color:'#7C3AED'}}> + {r.hybridString2}</span>}<span style={{color:'#bbb',marginLeft:'4px'}}>{parseInt(r.stringPrice||0).toLocaleString()}원</span></span></div>
                                                                 {r.tension && <div className="card-row"><span className="card-label">텐션</span><span className="tension-badge">⚡ {r.tension} lbs</span></div>}
                                                                 <div className="card-row"><span className="card-label">공임</span><span style={{fontSize:'11px',color:'#616161',fontWeight:600}}>{parseInt(r.labor||0).toLocaleString()}원</span><span style={{fontSize:'11px',color:'#bbb',marginLeft:'10px'}}>수량 {r.quantity}개</span></div>
+                                                                {r.gifts && r.gifts.length>0 && <div className="card-row" style={{marginBottom:0}}><span className="card-label">서비스</span><span style={{fontSize:'11px',color:'#4F46E5',fontWeight:600}}>{r.gifts.map(g=>`${g.name} ${g.qty}개`).join(', ')}</span></div>}
                                                                 {r.serviceType && r.serviceType!=='none' && <div className="card-row" style={{marginBottom:0}}><span className="card-label">서비스</span><span style={{fontSize:'11px',color:'#4F46E5',fontWeight:600}}>{r.serviceType==='grip900'?'🎾 그립 900원':r.serviceType==='grip1400'?'🎾 그립 1,400원':r.serviceType==='grip'?'🎾 그립':r.serviceType==='parking'?'🅿️ 주차권 1시간':r.serviceType==='custom'?(r.serviceCustomName?`🎁 ${r.serviceCustomName} ${(r.serviceSalePrice?Number(r.serviceSalePrice).toLocaleString():(r.serviceCost||r.serviceCustomAmount||''))}원`:`✏️ 직접입력 ${(r.serviceCost||r.serviceCustomAmount||'')}원`):''}</span></div>}
                                                                 {r.couponCode && <div style={{fontSize:'11px',color:'#DB2777',fontWeight:600,marginTop:'4px'}}>🎫 -{parseInt(r.couponDiscount||0).toLocaleString()}원</div>}
                                                             </div>
@@ -3172,6 +3247,7 @@ const StringingApp = ({ sport, uid }) => {
             {/* ── 쿠폰 관리 ── */}
             {viewMode==='coupons' && (
                 <div style={{padding:'0 12px 80px'}}>
+                    <button type="button" onClick={()=>setViewMode('settings')} style={{marginTop:'10px',padding:'8px 14px',borderRadius:'10px',border:'none',background:'#F3F4F6',fontWeight:700,fontSize:'13px',cursor:'pointer'}}>← 설정</button>
                     <div style={{fontSize:'16px',fontWeight:800,color:'#111',padding:'12px 0 8px'}}>🎫 쿠폰 관리</div>
                     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'8px',marginBottom:'10px'}}>
                         <button onClick={()=>{setShowBulkForm(!showBulkForm);setShowCouponForm(false);setBulkResult(null);}}
@@ -3399,6 +3475,7 @@ const StringingApp = ({ sport, uid }) => {
             {/* ── 스트링 관리 ── */}
             {viewMode==='strings' && (
                 <div style={{padding:'0 12px 80px'}}>
+                    <button type="button" onClick={()=>setViewMode('settings')} style={{marginTop:'10px',padding:'8px 14px',borderRadius:'10px',border:'none',background:'#F3F4F6',fontWeight:700,fontSize:'13px',cursor:'pointer'}}>← 설정</button>
                     <div style={{fontSize:'16px',fontWeight:800,color:'#111',padding:'12px 0 8px'}}>🎯 스트링 관리</div>
                     {!adminUnlocked ? (
                         <div style={{padding:'14px',background:'#F8FAFC',border:'1px solid #E2E8F0',borderRadius:'12px',marginBottom:'10px'}}>
@@ -3513,6 +3590,11 @@ const StringingApp = ({ sport, uid }) => {
             {viewMode==='settings' && (
                 <div style={{padding:'0 12px 80px'}}>
                     <div style={{fontSize:'16px',fontWeight:800,color:'#111',padding:'12px 0 8px'}}>⚙️ 설정</div>
+                    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'8px',marginBottom:'12px'}}>
+                        {[['coupons','🎫 쿠폰'],['strings','🎯 스트링']].map(([k,label])=>(
+                            <button key={k} type="button" onClick={()=>setViewMode(k)} style={{padding:'16px',borderRadius:'14px',border:'1px solid #E5E7EB',background:'#fff',color:'#111',fontSize:'14px',fontWeight:800,cursor:'pointer'}}>{label} 관리 ›</button>
+                        ))}
+                    </div>
                     <div className="stat-card" style={{marginBottom:'12px'}}>
                         <div className="section-header">
                             <span className="section-title">📊 데이터 관리</span>
@@ -3571,12 +3653,18 @@ const StringingApp = ({ sport, uid }) => {
                                 ? <button onClick={()=>setAdminUnlocked(false)} style={{padding:'6px 12px',background:'#F3F4F6',color:'#616161',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔒 원가 숨기기</button>
                                 : <button onClick={()=>{setShowAdminModal(true);setAdminPinInput('');setAdminPinError('');}} style={{padding:'6px 12px',background:'#111',color:'#fff',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔓 원가 보기</button>
                             }
-                            <button onClick={()=>{setShowProductSaleForm(true);setEditingProductSaleKey(null);setProductSaleForm({date:getTodayKST(),productName:'',salePrice:'',costPrice:'',qty:1,memo:'',fbKey:null});}}
+                            <button onClick={()=>{setProductTab('sales');setShowProductSaleForm(true);setEditingProductSaleKey(null);setProductSaleForm({date:getTodayKST(),productName:'',salePrice:'',costPrice:'',qty:1,memo:'',fbKey:null});}}
                                 style={{padding:'8px 14px',background:'linear-gradient(135deg,#0F766E,#0D9488)',color:'#fff',border:'none',borderRadius:'12px',fontSize:'13px',fontWeight:800,cursor:'pointer',boxShadow:'0 3px 10px rgba(13,148,136,0.3)'}}>
                                 ➕ 판매 등록
                             </button>
                         </div>
                     </div>
+                    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'8px',marginBottom:'12px'}}>
+                        {[['sales','🛒 판매기록'],['stock','📦 재고관리']].map(([k,t])=>(
+                            <button key={k} type="button" onClick={()=>setProductTab(k)} style={{padding:'12px',borderRadius:'12px',border:'none',fontWeight:800,fontSize:'14px',cursor:'pointer',background:productTab===k?'#0F766E':'#F3F4F6',color:productTab===k?'#fff':'#6B7280'}}>{t}</button>
+                        ))}
+                    </div>
+                    {productTab==='sales' && (<>
 
                     {/* 판매 등록 폼 */}
                     {showProductSaleForm && (
@@ -3587,6 +3675,13 @@ const StringingApp = ({ sport, uid }) => {
                             <div className="form-group">
                                 <label className="form-label">날짜</label>
                                 <input type="date" value={productSaleForm.date} onChange={e=>setProductSaleForm(prev=>({...prev,date:e.target.value}))} className="form-input"/>
+                            </div>
+
+                            {/* 손님 이름 */}
+                            <div className="form-group">
+                                <label className="form-label">손님 이름 (선택)</label>
+                                <input type="text" list="cust-names" value={productSaleForm.customerName||''} onChange={e=>setProductSaleForm(prev=>({...prev,customerName:e.target.value}))} className="form-input"/>
+                                <datalist id="cust-names">{[...new Set(records.map(r=>r.name))].map(n=><option key={n} value={n}/>)}</datalist>
                             </div>
 
                             {/* 용품명 */}
@@ -3708,7 +3803,7 @@ const StringingApp = ({ sport, uid }) => {
                                         {p.qty>1 && <span style={{fontSize:'11px',background:'#F3F4F6',color:'#6B7280',padding:'1px 7px',borderRadius:'20px',fontWeight:700}}>×{p.qty}</span>}
                                     </div>
                                     <div style={{display:'flex',gap:'8px',alignItems:'center'}}>
-                                        <span style={{fontSize:'11px',color:'#9E9E9E',fontWeight:600}}>{p.date}</span>
+                                        <span style={{fontSize:'11px',color:'#9E9E9E',fontWeight:600}}>{p.date}{p.customerName?` · 👤 ${p.customerName}`:''}</span>
                                         {p.memo && <span style={{fontSize:'11px',color:'#6B7280'}}>{p.memo}</span>}
                                     </div>
                                     <div style={{display:'flex',gap:'10px',marginTop:'4px',alignItems:'center'}}>
@@ -3718,7 +3813,7 @@ const StringingApp = ({ sport, uid }) => {
                                     </div>
                                 </div>
                                 <div style={{display:'flex',gap:'4px'}}>
-                                    <button onClick={()=>{setEditingProductSaleKey(p.fbKey);setProductSaleForm({date:p.date,productName:p.productName,salePrice:String(p.salePrice||''),costPrice:String(p.costPrice||''),qty:p.qty||1,memo:p.memo||'',fbKey:p.fbKey});setShowProductSaleForm(true);setTimeout(()=>{const el=document.getElementById('product-sale-form');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},80);}}
+                                    <button onClick={()=>{setEditingProductSaleKey(p.fbKey);setProductSaleForm({customerName:p.customerName||'',date:p.date,productName:p.productName,salePrice:String(p.salePrice||''),costPrice:String(p.costPrice||''),qty:p.qty||1,memo:p.memo||'',fbKey:p.fbKey});setShowProductSaleForm(true);setTimeout(()=>{const el=document.getElementById('product-sale-form');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});},80);}}
                                         style={{width:'34px',height:'34px',borderRadius:'10px',background:'#EFF6FF',color:'#2563EB',border:'none',cursor:'pointer',fontSize:'14px',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700}}>✏️</button>
                                     <button onClick={()=>setConfirmModal({msg:`'${p.productName}' 판매기록을 삭제할까요?`,onOk:async()=>{await deleteProductSale(p.fbKey);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})}
                                         style={{width:'34px',height:'34px',borderRadius:'10px',background:'#FEF2F2',color:'#DC2626',border:'none',cursor:'pointer',fontSize:'14px',display:'flex',alignItems:'center',justifyContent:'center'}}>🗑️</button>
@@ -3727,8 +3822,10 @@ const StringingApp = ({ sport, uid }) => {
                         ))}
                     </div>
 
+                    </>)}
+
                     {/* 재고 관리 */}
-                    {(()=>{
+                    {productTab==='stock' && (()=>{
                         const sNames = Object.keys(stringPrices).sort((a,b)=>a.localeCompare(b,'ko'));
                         const pNames = productItems.map(p=>p.name);
                         const lowList = [...sNames.map(n=>['S',n]), ...pNames.map(n=>['P',n])]
@@ -3851,22 +3948,14 @@ const StringingApp = ({ sport, uid }) => {
                     <span className="nav-label" style={viewMode==='products'?{color:'#0F766E'}:{}}>용품판매</span>
                 </button>
                 {/* 쿠폰 */}
-                <button className={`nav-item ${viewMode==='coupons'?'active-pink':''}`}
-                    onClick={()=>{setViewMode('coupons');setShowForm(false);}}>
-                    <div className="nav-icon" style={viewMode==='coupons'?{background:'linear-gradient(135deg,#be185d,#EC4899)',boxShadow:'0 4px 12px rgba(236,72,153,0.4)'}:{}}>🎫</div>
-                    <span className="nav-label" style={viewMode==='coupons'?{color:'#be185d'}:{}}>쿠폰</span>
-                </button>
+                
                 {/* 스트링 관리 */}
-                <button className={`nav-item ${viewMode==='strings'?'active-teal':''}`}
-                    onClick={()=>{setViewMode('strings');setShowForm(false);}}>
-                    <div className="nav-icon" style={viewMode==='strings'?{background:'linear-gradient(135deg,#0F766E,#0D9488)',boxShadow:'0 4px 12px rgba(13,148,136,0.4)'}:{}}>🎯</div>
-                    <span className="nav-label" style={viewMode==='strings'?{color:'#0F766E'}:{}}>스트링</span>
-                </button>
+                
                 {/* 설정 */}
-                <button className={`nav-item ${viewMode==='settings'?'active-yellow':''}`}
+                <button className={`nav-item ${['settings','coupons','strings'].includes(viewMode)?'active-yellow':''}`}
                     onClick={()=>{setViewMode('settings');setShowForm(false);}}>
-                    <div className="nav-icon" style={viewMode==='settings'?{background:'linear-gradient(135deg,#0F766E,#0D9488)',boxShadow:'0 4px 12px rgba(13,148,136,0.4)'}:{}}>⚙️</div>
-                    <span className="nav-label" style={viewMode==='settings'?{color:'#0F766E'}:{}}>설정</span>
+                    <div className="nav-icon" style={['settings','coupons','strings'].includes(viewMode)?{background:'linear-gradient(135deg,#0F766E,#0D9488)',boxShadow:'0 4px 12px rgba(13,148,136,0.4)'}:{}}>⚙️</div>
+                    <span className="nav-label" style={['settings','coupons','strings'].includes(viewMode)?{color:'#0F766E'}:{}}>설정</span>
                 </button>
             </div>, document.body)}
         </div>
