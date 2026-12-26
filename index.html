@@ -8,7 +8,6 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="NIJI STRING">
     <meta name="theme-color" content="#4F46E5">
-    <link rel="manifest" href="manifest-work.json">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>니지스트링 작업 관리</title>
@@ -49,8 +48,7 @@
             background: var(--gray-bg);
             color: var(--black);
         }
-        html, body { overflow-x: clip; }
-        html { overscroll-behavior: none; }
+        html, body { overflow-x: hidden; overscroll-behavior-x: none; }
         input, select, textarea { font-size: 16px !important; font-family: 'Pretendard', sans-serif; }
         button { min-height: 40px; touch-action: manipulation; font-family: 'Pretendard', sans-serif; }
 
@@ -1006,6 +1004,9 @@ const StringingApp = ({ sport, uid }) => {
     const [editingId, setEditingId] = useState(null);   // fbKey 문자열로 통일
     const [searchTerm, setSearchTerm] = useState('');
     const [viewMode, setViewMode] = useState('customers');
+    const [statScope, setStatScope] = useState('all');
+    const [otherData, setOtherData] = useState(null);
+    const [otherError, setOtherError] = useState('');
     const [showAddModal, setShowAddModal] = useState(false);
     const [modalStringName, setModalStringName] = useState('');
     const [modalStringPrice, setModalStringPrice] = useState('');
@@ -1353,6 +1354,25 @@ const StringingApp = ({ sport, uid }) => {
             productItemsRef.off('value', productItemsListener);
         };
     }, [uid, sport]);
+
+    // 통계 화면에서만 다른 종목 자료 읽기 (읽기 전용)
+    const isStatView = viewMode==='monthly' || viewMode==='yearly';
+    useEffect(() => {
+      if (!isStatView) return;
+      const other = sport==='tennis' ? 'badminton' : 'tennis';
+      const got = {};
+      setOtherError('');
+      const subs = ['records','productSales','stringCosts'].map(node => {
+        const ref = db.ref(dbPath(uid, other, node));
+        const cb = ref.on('value', snap => {
+          const val = snap.val() || {};
+          got[node] = node==='stringCosts' ? val : Object.values(val);
+          if (Object.keys(got).length===3) setOtherData({...got});
+        }, () => setOtherError('다른 종목 자료를 불러오지 못했어요.'));
+        return [ref, cb];
+      });
+      return () => subs.forEach(([ref, cb]) => ref.off('value', cb));
+    }, [uid, sport, isStatView]);
 
     // ── Firebase 저장/삭제 함수 ─────────────────
     const saveRecord = async (rec) => {
@@ -2050,11 +2070,11 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     // 스트링 원가 (1자루 기준). 하이브리드는 두 스트링을 반반 쓰니까 평균. 기록에 저장된 원가가 있으면 그걸 우선 사용
-    const getStringCostPerSet = (r) => {
+    const getStringCostPerSet = (r, costs=stringCosts) => {
         const has = (v) => v!==undefined && v!==null && v!=='';
-        const c1 = has(r.stringCost1) ? (parseFloat(r.stringCost1)||0) : (stringCosts[r.stringType]||0);
+        const c1 = has(r.stringCost1) ? (parseFloat(r.stringCost1)||0) : (costs[r.stringType]||0);
         if (!(r.isHybrid && r.hybridString2)) return c1;
-        const c2 = has(r.stringCost2) ? (parseFloat(r.stringCost2)||0) : (stringCosts[r.hybridString2]||0);
+        const c2 = has(r.stringCost2) ? (parseFloat(r.stringCost2)||0) : (costs[r.hybridString2]||0);
         return (c1 + c2) / 2;
     };
 
@@ -2081,7 +2101,7 @@ const StringingApp = ({ sport, uid }) => {
     };
 
     // 작업 1건을 월별/연별 합계에 더하기 (월별·연별 공통)
-    const addRecordStats = (b, r) => {
+    const addRecordStats = (b, r, costs) => {
         const qty = parseInt(r.quantity)||1;
         const sp = parseFloat(r.stringPrice)||0;
         const sp2 = (r.isHybrid && r.hybridPrice2) ? (parseFloat(r.hybridPrice2)||0) : 0;
@@ -2092,7 +2112,8 @@ const StringingApp = ({ sport, uid }) => {
         b.laborTotal += (parseFloat(r.labor)||0) * qty;
         b.extraTotal += (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
         b.couponTotal += parseFloat(r.couponDiscount)||0;
-        const strCost = getStringCostPerSet(r);
+        const strCost = getStringCostPerSet(r, costs);
+      if (r.stringType && !strCost) b.noCostCount = (b.noCostCount||0) + 1;
         const svcCostX = getSvcCost(r, qty, sp);
         b.costTotal += strCost * qty + svcCostX;
         b.stringCostTotal = (b.stringCostTotal||0) + strCost * qty;
@@ -2101,47 +2122,63 @@ const StringingApp = ({ sport, uid }) => {
         else if (r.serviceType && r.serviceType!=='none' && r.serviceSalePrice) b.svcSaleTotal = (b.svcSaleTotal||0) + (parseFloat(r.serviceSalePrice)||0) * (r.serviceType==='parking'?1:qty);
     };
 
-    const getMonthlyStats = () => {
-        const map = {};
-        records.forEach(r => {
-            const m = r.date.substring(0,7);
-            if (!map[m]) map[m]={month:m, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, costTotal:0, productTotal:0, productCostTotal:0, productCount:0};
-            addRecordStats(map[m], r);
-        });
-        // 용품 판매 통계 합산
-        productSales.forEach(p => {
-            const m = p.date.substring(0,7);
-            if (!map[m]) map[m]={month:m, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, costTotal:0, productTotal:0, productCostTotal:0, productCount:0};
-            map[m].productTotal += (p.total||0);
-            map[m].productCostTotal += (p.totalCost||0);
-            map[m].productCount += (parseInt(p.qty)||1);
-        });
-        return Object.values(map).map(s=>({...s,
-            grandTotal: s.total + s.productTotal,
-            profit: (s.total + s.productTotal) - (s.costTotal + s.productCostTotal)
-        })).sort((a,b)=>b.month.localeCompare(a.month));
-    };
+    // 통계에 넣을 종목 자료 (통합 / 테니스 / 배드민턴)
+    const statSources = () => ['tennis','badminton']
+      .filter(k => statScope==='all' || statScope===k)
+      .map(k => k===sport ? { key:k, records, productSales, stringCosts } : { key:k, ...(otherData||{records:[], productSales:[], stringCosts:{}}) });
+    const statReady = !!otherData || statScope===sport;
 
-    const getYearlyStats = () => {
-        const map = {};
-        records.forEach(r => {
-            const y = r.date.substring(0,4);
-            if (!map[y]) map[y]={year:y, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, months:new Set(), costTotal:0, productTotal:0, productCostTotal:0};
-            addRecordStats(map[y], r);
-            map[y].months.add(r.date.substring(0,7));
+    const buildStats = (len, field) => {
+      if (!statReady) return [];
+      const map = {};
+      const bucket = (date) => {
+        const id = date.substring(0,len);
+        if (!map[id]) map[id]={[field]:id, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, months:new Set(), costTotal:0, productTotal:0, productCostTotal:0, productCount:0, by:{tennis:{sales:0,cost:0}, badminton:{sales:0,cost:0}}};
+        map[id].months.add(date.substring(0,7));
+        return map[id];
+      };
+      statSources().forEach(src => {
+        src.records.forEach(r => {
+          const b = bucket(r.date), before = b.costTotal;
+          addRecordStats(b, r, src.stringCosts);
+          b.by[src.key].sales += (r.total||0);
+          b.by[src.key].cost += b.costTotal - before;
         });
-        productSales.forEach(p => {
-            const y = p.date.substring(0,4);
-            if (!map[y]) map[y]={year:y, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, months:new Set(), costTotal:0, productTotal:0, productCostTotal:0};
-            map[y].productTotal += (p.total||0);
-            map[y].productCostTotal += (p.totalCost||0);
+        src.productSales.forEach(p => {
+          const b = bucket(p.date);
+          b.productTotal += (p.total||0);
+          b.productCostTotal += (p.totalCost||0);
+          b.productCount += (parseInt(p.qty)||1);
+          b.by[src.key].sales += (p.total||0);
+          b.by[src.key].cost += (p.totalCost||0);
         });
-        return Object.values(map).map(s=>({...s,
-            monthCount:s.months.size,
-            grandTotal: s.total + s.productTotal,
-            profit: (s.total + s.productTotal) - (s.costTotal + s.productCostTotal)
-        })).sort((a,b)=>b.year.localeCompare(a.year));
+      });
+      return Object.values(map).map(x=>({...x,
+        monthCount: x.months.size,
+        grandTotal: x.total + x.productTotal,
+        profit: (x.total + x.productTotal) - (x.costTotal + x.productCostTotal)
+      })).sort((a,b)=>b[field].localeCompare(a[field]));
     };
+    const getMonthlyStats = () => buildStats(7, 'month');
+    const getYearlyStats = () => buildStats(4, 'year');
+
+    const statScopeTabs = () => (
+      <div style={{display:'flex',gap:'6px',marginBottom:'10px'}}>
+        {[['all','📊 통합'],['tennis','🎾 테니스'],['badminton','🏸 배드민턴']].map(([k,label])=>(
+          <button key={k} onClick={()=>setStatScope(k)} style={{flex:1,padding:'9px 0',borderRadius:'10px',border:'none',fontSize:'13px',fontWeight:800,cursor:'pointer',background:statScope===k?'#111':'#F3F4F6',color:statScope===k?'#fff':'#616161'}}>{label}</button>
+        ))}
+      </div>
+    );
+    const statNotice = () => !statReady
+      ? <div className="empty-state">{otherError || '불러오는 중...'}</div>
+      : !adminUnlocked && <div className="empty-state">🔒 매출과 마진은 관리자만 볼 수 있어요.<br/>위의 버튼을 누르고 PIN을 넣어주세요.</div>;
+    const marginRows = (stat) => (<>
+      <div className="stat-row"><span className="stat-row-label">📐 마진율</span><span className="stat-row-val">{stat.grandTotal>0 ? Math.round(stat.profit/stat.grandTotal*100) : 0}%</span></div>
+      {statScope==='all' && [['tennis','🎾 테니스'],['badminton','🏸 배드민턴']].map(([k,label])=>(
+        <div key={k} className="stat-row"><span className="stat-row-label">{label}</span><span className="stat-row-val" style={{fontSize:'12px'}}>매출 {stat.by[k].sales.toLocaleString()} · 마진 {(stat.by[k].sales-stat.by[k].cost).toLocaleString()}원</span></div>
+      ))}
+      {(stat.noCostCount||0)>0 && <div style={{fontSize:'11px',color:'#DC2626',marginTop:'6px'}}>⚠️ 스트링 원가가 없는 작업 {stat.noCostCount}건 (마진이 실제보다 크게 보여요)</div>}
+    </>);
 
     const sortedRecords = [...records].sort((a,b)=>{ if(b.date!==a.date) return b.date.localeCompare(a.date); return (b.createdAt||0)-(a.createdAt||0); });
     const displayRecords = searchTerm ? sortedRecords.filter(r=>matchChosung(r.name, searchTerm)) : sortedRecords;
@@ -2179,7 +2216,7 @@ const StringingApp = ({ sport, uid }) => {
     );
 
     return (
-        <div style={{maxWidth:'640px',margin:'0 auto',minHeight:'calc(100vh - 100px)'}}
+        <div style={{maxWidth:'640px',margin:'0 auto',minHeight:'calc(100vh - 100px)',touchAction:'pan-y'}}
              onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
             {/* ── 확인/알림 모달 ── */}
             {/* ── 관리자 PIN 모달 ── */}
@@ -2324,7 +2361,7 @@ const StringingApp = ({ sport, uid }) => {
                             </div>
                             <div className="today-stat-item">
                                 <div className="today-stat-label">오늘 매출</div>
-                                <div className="today-stat-val green">{records.filter(r=>r.date===getTodayKST()).reduce((s,r)=>s+(r.total||0),0).toLocaleString()}<span className="today-stat-unit">원</span></div>
+                                <div className="today-stat-val green">{records.filter(r=>r.date===getTodayKST()).reduce((s,r)=>s+(r.total||0),0).toLocaleString().replace(adminUnlocked?/$^/:/.+/,'🔒')}<span className="today-stat-unit">원</span></div>
                             </div>
                             <div className="today-stat-item">
                                 <div className="today-stat-label">최근 방문</div>
@@ -3163,8 +3200,10 @@ const StringingApp = ({ sport, uid }) => {
                             : <button onClick={()=>{setShowAdminModal(true);setAdminPinInput('');setAdminPinError('');}} style={{padding:'5px 12px',background:'#111',color:'#fff',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔓 원가 보기</button>
                         }
                     </div>
-                    {getMonthlyStats().length===0 && <div className="empty-state">데이터가 없습니다.</div>}
-                    {getMonthlyStats().map(stat=>(
+          {statScopeTabs()}
+          {statNotice()}
+                    {adminUnlocked && statReady && getMonthlyStats().length===0 && <div className="empty-state">데이터가 없습니다.</div>}
+                    {adminUnlocked && getMonthlyStats().map(stat=>(
                         <div key={stat.month} className="stat-card">
                             <div className="stat-card-header">
                                 <div>
@@ -3192,6 +3231,7 @@ const StringingApp = ({ sport, uid }) => {
                                     <div className="stat-row"><span className="stat-row-label" style={{paddingLeft:'14px',fontSize:'11px'}}>└ 서비스 원가 (그립·주차 등)</span><span className="stat-row-val" style={{color:'#9E9E9E',fontSize:'12px'}}>{(stat.svcCostTotal||0).toLocaleString()}원</span></div>
                                     {(stat.productCostTotal||0) > 0 && <div className="stat-row"><span className="stat-row-label">🔒 용품 원가</span><span className="stat-row-val" style={{color:'#9E9E9E'}}>{stat.productCostTotal.toLocaleString()}원</span></div>}
                                     <div className="stat-row"><span className="stat-row-label">💰 순이익 (매출-원가)</span><span className="stat-row-val" style={{color: stat.profit>=0?'#16A34A':'#DC2626', fontWeight:800}}>{(stat.profit||0).toLocaleString()}원</span></div>
+                  {marginRows(stat)}
                                 </>)}
                             </div>
                         </div>
@@ -3209,8 +3249,10 @@ const StringingApp = ({ sport, uid }) => {
                             : <button onClick={()=>{setShowAdminModal(true);setAdminPinInput('');setAdminPinError('');}} style={{padding:'5px 12px',background:'#111',color:'#fff',border:'none',borderRadius:'20px',fontSize:'11px',fontWeight:700,cursor:'pointer'}}>🔓 원가 보기</button>
                         }
                     </div>
-                    {getYearlyStats().length===0 && <div className="empty-state">데이터가 없습니다.</div>}
-                    {getYearlyStats().map(stat=>(
+          {statScopeTabs()}
+          {statNotice()}
+                    {adminUnlocked && statReady && getYearlyStats().length===0 && <div className="empty-state">데이터가 없습니다.</div>}
+                    {adminUnlocked && getYearlyStats().map(stat=>(
                         <div key={stat.year} className="stat-card">
                             <div className="stat-card-header">
                                 <div>
@@ -3238,6 +3280,7 @@ const StringingApp = ({ sport, uid }) => {
                                     <div className="stat-row"><span className="stat-row-label" style={{paddingLeft:'14px',fontSize:'11px'}}>└ 서비스 원가 (그립·주차 등)</span><span className="stat-row-val" style={{color:'#9E9E9E',fontSize:'12px'}}>{(stat.svcCostTotal||0).toLocaleString()}원</span></div>
                                     {(stat.productCostTotal||0) > 0 && <div className="stat-row"><span className="stat-row-label">🔒 용품 원가 합계</span><span className="stat-row-val" style={{color:'#9E9E9E'}}>{stat.productCostTotal.toLocaleString()}원</span></div>}
                                     <div className="stat-row"><span className="stat-row-label">💰 연간 순이익</span><span className="stat-row-val" style={{color: stat.profit>=0?'#16A34A':'#DC2626', fontWeight:800}}>{(stat.profit||0).toLocaleString()}원</span></div>
+                  {marginRows(stat)}
                                 </>)}
                             </div>
                         </div>
