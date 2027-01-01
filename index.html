@@ -3023,7 +3023,7 @@ const StringingApp = ({ sport, uid }) => {
                         </div>
                     )}
                     {!searchTerm && dupBox()}
-                    {!searchTerm && workTable(customerMonthRows())}
+                    
                     {(()=>{
                         if (searchTerm) {
                             return displayRecords.map(r=>{
@@ -3251,6 +3251,7 @@ const StringingApp = ({ sport, uid }) => {
                                                                         <span style={{fontSize:'13px'}}>📅</span>
                                                                         <span style={{fontSize:'13px',fontWeight:800,color:'#333'}}>{month}</span>
                                                                         <span style={{fontSize:'11px',fontWeight:700,color:'#9E9E9E',background:'#F5F5F5',padding:'1px 8px',borderRadius:'20px'}}>{monthMap[month].length}명</span>
+                                                                        <span style={{fontSize:'13px',fontWeight:800,color:'#EA580C',marginLeft:'6px'}}>🎾 {customerMonthRows().find(x=>x.month===month)?.rackets||0}자루</span>
                                                                     </div>
                                                                     <span style={{fontSize:'14px',color:'#9E9E9E'}}>{isOpen ? '▲' : '▼'}</span>
                                                                 </button>
