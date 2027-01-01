@@ -1511,14 +1511,28 @@ const StringingApp = ({ sport, uid }) => {
     // ── 재고 ──
     const stockKey = (kind, name) => kind + '_' + toSafeKey(String(name||''));
     // 재고에 등록된 것만 자동으로 줄어듦 (등록 안 한 건 그대로)
-    const adjustStock = async (kind, name, delta) => {
-        if (!name || !String(name).trim()) return;
+    const stockCfg = (key) => { const c = stock['C_'+key] || {}; const per = Number(c.per) || (sport==='tennis'?12:10);
+        return { m: !!c.m, per, low: (c.low===undefined || c.low==='') ? (c.m ? per*4 : (key.startsWith('S_') ? 4 : LOW_STOCK)) : Number(c.low) }; };
+    // delta는 자루(개) 단위. 릴(m)이면 미터로 바꿔서 뺌. 실제 바뀐 양을 돌려줌
+    const adjustStock = async (kind, name, delta, raw) => {
+        if (!name || !String(name).trim()) return null;
+        const key = stockKey(kind, name), cfg = stockCfg(key);
+        const d = (!raw && cfg.m) ? delta*cfg.per : delta;
         try {
-            await db.ref(dbPath(uid, sport, 'stock')).child(stockKey(kind, name)).transaction(v => {
+            const res = await db.ref(dbPath(uid, sport, 'stock')).child(key).transaction(v => {
                 if (v === null || v === undefined) return; // 미등록 → 건드리지 않음
-                return Math.round(((Number(v)||0) + delta) * 10) / 10;
+                return Math.round(((Number(v)||0) + d) * 10) / 10;
             });
-        } catch(e) { console.error('재고 변경 실패', e); }
+            return res.committed && res.snapshot.val()!==null ? {key: name, d, m: cfg.m} : null;
+        } catch(e) { console.error('재고 변경 실패', e); return null; }
+    };
+    // 작업 수정·삭제 때 빠졌던 재고 되돌리기 (단위를 바꾼 뒤면 환산)
+    const restoreStock = async (used) => {
+        for (const u of (used||[])) {
+            const c = stockCfg(stockKey('S', u.key));
+            const d = c.m===u.m ? -u.d : (c.m ? -u.d*c.per : -u.d/c.per);
+            await adjustStock('S', u.key, d, true);
+        }
     };
     const setStockValue = async (key, val) => {
         try {
@@ -1702,12 +1716,16 @@ const StringingApp = ({ sport, uid }) => {
                 couponDiscount: first ? (appliedCoupon ? appliedCoupon.discount : (existingRec?.couponDiscount || 0)) : 0,
                 createdAt: baseTime + i,
             };
-            await saveRecord(rec);
-            if (!existingRec) {
+            // 새 작업은 차감, 수정은 (차감했던 기록만) 되돌리고 다시 차감
+            if (!existingRec || (i===0 && existingRec.stockUsed) || (i>0)) {
+                if (i===0 && existingRec?.stockUsed) await restoreStock(existingRec.stockUsed);
                 const q = parseInt(base.quantity)||1;
-                if (base.isHybrid && base.hybridString2) { await adjustStock('S', base.stringType, -q/2); await adjustStock('S', base.hybridString2, -q/2); }
-                else if (base.stringType) await adjustStock('S', base.stringType, -q);
+                const used = (base.isHybrid && base.hybridString2)
+                    ? [await adjustStock('S', base.stringType, -q/2), await adjustStock('S', base.hybridString2, -q/2)]
+                    : [await adjustStock('S', base.stringType, -q)];
+                rec.stockUsed = used.filter(Boolean);
             }
+            await saveRecord(rec);
         }
 
         // 함께 구매한 용품 → 용품판매에 손님 이름으로 저장
@@ -1780,7 +1798,7 @@ const StringingApp = ({ sport, uid }) => {
     const handleDelete = (rec) => {
         setConfirmModal({
             msg: `'${rec.name}' 기록을 정말 삭제할까요?`,
-            onOk: async () => { await deleteRecord(rec.fbKey); setConfirmModal(null); },
+            onOk: async () => { await deleteRecord(rec.fbKey); await restoreStock(rec.stockUsed); setConfirmModal(null); },
             okLabel: '삭제',
             cancelLabel: '취소',
         });
@@ -2108,6 +2126,7 @@ const StringingApp = ({ sport, uid }) => {
         const hybridFee = r.isHybrid ? 2000 : 0;
         b.total += (r.total||0);
         b.count++;
+        if (b.names) { b.names.add(String(r.name||'').trim()); b.rackets += qty; }
         b.stringTotal += ((r.isHybrid && r.hybridPrice2 ? (sp + sp2) / 2 : sp) + hybridFee) * qty;
         b.laborTotal += (parseFloat(r.labor)||0) * qty;
         b.extraTotal += (r.extraWorks||[]).reduce((s,w)=>s+(parseFloat(w.price)||0),0);
@@ -2133,7 +2152,7 @@ const StringingApp = ({ sport, uid }) => {
       const map = {};
       const bucket = (date) => {
         const id = date.substring(0,len);
-        if (!map[id]) map[id]={[field]:id, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, months:new Set(), costTotal:0, productTotal:0, productCostTotal:0, productCount:0, by:{tennis:{sales:0,cost:0}, badminton:{sales:0,cost:0}}};
+        if (!map[id]) map[id]={[field]:id, total:0, stringTotal:0, laborTotal:0, extraTotal:0, couponTotal:0, count:0, months:new Set(), names:new Set(), rackets:0, costTotal:0, productTotal:0, productCostTotal:0, productCount:0, by:{tennis:{sales:0,cost:0}, badminton:{sales:0,cost:0}}};
         map[id].months.add(date.substring(0,7));
         return map[id];
       };
@@ -2161,6 +2180,66 @@ const StringingApp = ({ sport, uid }) => {
     };
     const getMonthlyStats = () => buildStats(7, 'month');
     const getYearlyStats = () => buildStats(4, 'year');
+
+    // 월별 인원·자루 표 (rows: {month, people, rackets})
+    const workTable = (rows, title='월별') => rows.length===0 ? null : (
+      <div style={{background:'#fff',border:'1px solid #E5E7EB',borderRadius:'14px',padding:'10px 14px',marginBottom:'10px'}}>
+        <div style={{fontSize:'13px',fontWeight:800,color:'#111',marginBottom:'6px'}}>👥 {title} 작업 인원 · 자루</div>
+        <div style={{maxHeight:'170px',overflowY:'auto'}}>
+          {rows.map(x=>(
+            <div key={x.month} style={{display:'flex',alignItems:'center',padding:'6px 0',borderTop:'1px solid #F3F4F6',fontSize:'14px'}}>
+              <span style={{flex:1,fontWeight:700,color:'#555'}}>{x.month.length===4 ? x.month+'년' : x.month.replace('-','년 ')+'월'}</span>
+              <span style={{width:'70px',textAlign:'right',fontWeight:800,color:'#2563EB'}}>{x.people}명</span>
+              <span style={{width:'80px',textAlign:'right',fontWeight:800,color:'#EA580C'}}>{x.rackets}자루</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+    const yearWorkTable = () => workTable(getYearlyStats().filter(x=>x.count>0).map(x=>({month:x.year, people:x.names.size, rackets:x.rackets})), '연도별');
+    const customerMonthRows = () => {
+      const map = {};
+      records.forEach(r => {
+        const m = String(r.date||'').substring(0,7);
+        if (!m) return;
+        if (!map[m]) map[m] = {names:new Set(), rackets:0};
+        map[m].names.add(String(r.name||'').trim());
+        map[m].rackets += parseInt(r.quantity)||1;
+      });
+      return Object.keys(map).sort().reverse().map(m=>({month:m, people:map[m].names.size, rackets:map[m].rackets}));
+    };
+
+    const last4 = (p) => { const d = String(p||'').replace(/\D/g,''); return d.length>=4 ? d.slice(-4) : ''; };
+    const dupPairs = () => {
+        const map = {};
+        records.forEach(r => { const k = last4(r.phone); if (k && r.name) (map[k] = map[k] || {})[r.name] = r.phone; });
+        const out = [];
+        Object.values(map).forEach(g => { const n = Object.keys(g); for (let i=0;i<n.length;i++) for (let j=i+1;j<n.length;j++) out.push([{name:n[i],phone:g[n[i]]},{name:n[j],phone:g[n[j]]}]); });
+        return out;
+    };
+    const mergeCustomer = (from, to) => setConfirmModal({
+        msg: `'${from}' 손님의 기록을 '${to}' 이름으로 합칠까요?\n되돌리기가 어려우니 같은 손님인지 꼭 확인하세요.`,
+        okLabel: '합치기', cancelLabel: '취소',
+        onOk: async () => {
+            try {
+                const up = {};
+                records.filter(r=>r.name===from && r.fbKey).forEach(r => { up[`records/${r.fbKey}/name`] = to; });
+                productSales.filter(x=>x.customerName===from && x.fbKey).forEach(x => { up[`productSales/${x.fbKey}/customerName`] = to; });
+                await db.ref(`users/${uid}/${sport}`).update(up);
+            } catch(e) { showAlert('합치기 실패: ' + e.message); }
+            setConfirmModal(null);
+        },
+    });
+    const dupBox = () => { const list = dupPairs(); return list.length===0 ? null : (
+        <details style={{background:'#FFFBEB',border:'1px solid #FDE68A',borderRadius:'14px',padding:'10px 14px',marginBottom:'10px',fontSize:'13px'}}>
+            <summary style={{fontWeight:800}}>⚠️ 같은 손님일 수 있어요 ({list.length}건)</summary>
+            {list.map(([a,b])=>(
+                <div key={a.name+'|'+b.name} style={{borderTop:'1px solid #FDE68A',marginTop:'8px',paddingTop:'8px'}}>
+                    <div>{a.name} {a.phone} / {b.name} {b.phone}</div>
+                    {[[b,a],[a,b]].map(([f,t])=><button key={t.name} type="button" onClick={()=>mergeCustomer(f.name,t.name)} style={{margin:'6px 6px 0 0',padding:'7px 10px',background:'#D97706',color:'#fff',border:'none',borderRadius:'8px',fontWeight:700}}>「{t.name}」로 합치기</button>)}
+                </div>
+            ))}
+        </details>); };
 
     const statScopeTabs = () => (
       <div style={{display:'flex',gap:'6px',marginBottom:'10px'}}>
@@ -2943,6 +3022,8 @@ const StringingApp = ({ sport, uid }) => {
                             </div>
                         </div>
                     )}
+                    {!searchTerm && dupBox()}
+                    {!searchTerm && workTable(customerMonthRows())}
                     {(()=>{
                         if (searchTerm) {
                             return displayRecords.map(r=>{
@@ -3118,7 +3199,7 @@ const StringingApp = ({ sport, uid }) => {
                                 {thisMonthNames.length > 0 && (
                                     <div style={{marginBottom: prevMonthNames.length>0 ? '4px' : '0'}}>
                                         <div style={{fontSize:'11px',fontWeight:800,color:'#22C55E',padding:'2px 4px 8px',letterSpacing:'0.5px',textTransform:'uppercase'}}>
-                                            📅 이번달 작업 ({thisMonthNames.length}명)
+                                            📅 이번달 작업 ({thisMonthNames.length}명 · {customerMonthRows().find(x=>x.month===thisMonth)?.rackets||0}자루)
                                         </div>
                                         {thisMonthNames.map(name => renderCustomerCard(name))}
                                     </div>
@@ -3202,12 +3283,15 @@ const StringingApp = ({ sport, uid }) => {
                     </div>
           {statScopeTabs()}
           {statNotice()}
+          {yearWorkTable()}
+          {workTable(getMonthlyStats().filter(x=>x.count>0).map(x=>({month:x.month, people:x.names.size, rackets:x.rackets})))}
                     {adminUnlocked && statReady && getMonthlyStats().length===0 && <div className="empty-state">데이터가 없습니다.</div>}
                     {adminUnlocked && getMonthlyStats().map(stat=>(
                         <div key={stat.month} className="stat-card">
                             <div className="stat-card-header">
                                 <div>
                                     <div className="stat-month">{stat.month}</div>
+                                    <div className="stat-count">👤 {stat.names.size}명 · 🎾 {stat.rackets}자루</div>
                                     <div className="stat-count">스트링 {stat.count}건{(stat.productCount||0)>0?` · 용품 ${stat.productCount}건`:''}</div>
                                 </div>
                                 <div className={`stat-total ${color==='green'?'green':'blue'}`}>{stat.grandTotal.toLocaleString()}원</div>
@@ -3251,12 +3335,14 @@ const StringingApp = ({ sport, uid }) => {
                     </div>
           {statScopeTabs()}
           {statNotice()}
+          {yearWorkTable()}
                     {adminUnlocked && statReady && getYearlyStats().length===0 && <div className="empty-state">데이터가 없습니다.</div>}
                     {adminUnlocked && getYearlyStats().map(stat=>(
                         <div key={stat.year} className="stat-card">
                             <div className="stat-card-header">
                                 <div>
                                     <div className="stat-month">{stat.year}년</div>
+                                    <div className="stat-count">👤 {stat.names.size}명 · 🎾 {stat.rackets}자루</div>
                                     <div className="stat-count">스트링 {stat.count}건 · 월평균 {Math.round(stat.grandTotal/(stat.monthCount||12)).toLocaleString()}원</div>
                                 </div>
                                 <div className="stat-total purple">{stat.grandTotal.toLocaleString()}원</div>
@@ -3873,7 +3959,7 @@ const StringingApp = ({ sport, uid }) => {
                         const sNames = Object.keys(stringPrices).sort((a,b)=>a.localeCompare(b,'ko'));
                         const pNames = productItems.map(p=>p.name);
                         const lowList = [...sNames.map(n=>['S',n]), ...pNames.map(n=>['P',n])]
-                            .filter(([k,n])=>{ const v=stock[stockKey(k,n)]; return v!==undefined && v!==null && Number(v)<=LOW_STOCK; });
+                            .filter(([k,n])=>{ const v=stock[stockKey(k,n)]; return v!==undefined && v!==null && Number(v)<=stockCfg(stockKey(k,n)).low; });
                         const names = stockTab==='S' ? sNames : pNames;
                         const tracked = names.filter(n=>stock[stockKey(stockTab,n)]!==undefined && stock[stockKey(stockTab,n)]!==null);
                         const untracked = names.filter(n=>!tracked.includes(n));
@@ -3881,8 +3967,12 @@ const StringingApp = ({ sport, uid }) => {
                             const key = stockKey(stockTab, n);
                             const v = stock[key];
                             const has = v!==undefined && v!==null;
-                            const low = has && Number(v)<=LOW_STOCK;
-                            const editing = stockEdit && stockEdit.key===key;
+                            const cfg = stockCfg(key);
+                        const low = has && Number(v)<=cfg.low;
+                        const step = cfg.m ? cfg.per : 1;
+                        const cfgOpen = stockEdit && stockEdit.key===key && stockEdit.cfg;
+                        const saveCfg = (patch) => db.ref(dbPath(uid, sport, 'stock')).child('C_'+key).update(patch).catch(e=>showAlert('설정 저장 실패: '+e.message));
+                            const editing = stockEdit && stockEdit.key===key && !stockEdit.cfg;
                             return (
                                 <div key={key} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px',padding:'9px 14px',borderBottom:'1px solid #F5F5F5',background:low?'#FEF2F2':'#fff'}}>
                                     <div style={{flex:(has||editing)?'1 1 100%':1,fontSize:'13px',fontWeight:700,color:'#111',minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{low && '⚠️ '}{n}</div>
@@ -3891,11 +3981,17 @@ const StringingApp = ({ sport, uid }) => {
                                         <button type="button" onClick={async()=>{await setStockValue(key, stockEdit.val===''?0:stockEdit.val); setStockEdit(null);}} style={{padding:'7px 10px',background:'#0D9488',color:'#fff',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>💾 저장</button>
                                         <button type="button" onClick={()=>setStockEdit(null)} style={{padding:'7px 8px',background:'#E5E7EB',color:'#6B7280',border:'none',borderRadius:'8px',fontWeight:700,fontSize:'12px',cursor:'pointer'}}>취소</button>
                                     </>) : has ? (<>
-                                        <button type="button" onClick={()=>setStockValue(key, Number(v)-1)} style={{width:'32px',height:'32px',background:'#F3F4F6',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>−</button>
+                                        <button type="button" onClick={()=>setStockValue(key, Number(v)-step)} style={{width:'32px',height:'32px',background:'#F3F4F6',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>−</button>
                                         <button type="button" onClick={()=>setStockEdit({key, val:String(v)})} style={{minWidth:'54px',padding:'6px 4px',background:'#fff',border:'1px solid #E5E7EB',borderRadius:'8px',fontSize:'14px',fontWeight:800,color:low?'#DC2626':'#111',cursor:'pointer'}}>{Number(v).toLocaleString()}개</button>
-                                        <button type="button" onClick={()=>setStockValue(key, Number(v)+1)} style={{width:'32px',height:'32px',background:'#F0FDFA',color:'#0D9488',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>+</button>
+                                        <button type="button" onClick={()=>setStockValue(key, Number(v)+step)} style={{width:'32px',height:'32px',background:'#F0FDFA',color:'#0D9488',border:'none',borderRadius:'8px',fontSize:'16px',fontWeight:800,cursor:'pointer'}}>+</button>
                                         <div style={{flex:1}}/>
                                         <button type="button" onClick={()=>setStockEdit({key, val:String(v)})} style={{padding:'7px 10px',background:'#EFF6FF',color:'#2563EB',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>✏️ 수정</button>
+                                    <button type="button" onClick={()=>setStockEdit(cfgOpen?null:{key, cfg:true})} style={{padding:'7px 10px',background:'#F3F4F6',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px'}}>⚙️ 설정</button>
+                                    {cfgOpen && <div style={{flex:'1 1 100%',background:'#F9FAFB',borderRadius:'8px',padding:'8px',fontSize:'12px',fontWeight:700,display:'flex',flexWrap:'wrap',gap:'8px',alignItems:'center'}}>
+                                        {stockTab==='S' && <button type="button" onClick={async()=>{ await saveCfg({m:!cfg.m, per:cfg.per, low:''}); await setStockValue(key, cfg.m ? Number(v)/cfg.per : Number(v)*cfg.per); }} style={{padding:'7px 10px',background:'#0D9488',color:'#fff',border:'none',borderRadius:'8px',fontWeight:800}}>{cfg.m?'개수로 바꾸기':'릴(m)로 바꾸기'}</button>}
+                                        {cfg.m && <label>1자루 <input type="number" defaultValue={cfg.per} onBlur={e=>saveCfg({per:Number(e.target.value)||''})} style={{width:'56px',padding:'5px',border:'1px solid #ddd',borderRadius:'6px'}}/> m</label>}
+                                        <label>부족 알림 <input key={String(cfg.m)} type="number" defaultValue={cfg.low} onBlur={e=>saveCfg({low:e.target.value===''?'':Number(e.target.value)})} style={{width:'64px',padding:'5px',border:'1px solid #ddd',borderRadius:'6px'}}/> {cfg.m?'m':'개'} 이하</label>
+                                    </div>}
                                         <button type="button" onClick={()=>setConfirmModal({msg:`'${n}' 재고를 삭제할까요?\n(삭제하면 자동 차감도 멈춰요)`,onOk:async()=>{await setStockValue(key,null);setConfirmModal(null);},okLabel:'삭제',cancelLabel:'취소'})} style={{padding:'7px 10px',background:'#FEF2F2',color:'#DC2626',border:'none',borderRadius:'8px',fontWeight:800,fontSize:'12px',cursor:'pointer'}}>🗑️ 삭제</button>
                                     </>) : (
                                         <button type="button" onClick={()=>setStockEdit({key, val:''})} style={{padding:'6px 10px',background:'#F0FDFA',color:'#0D9488',border:'1px dashed #5EEAD4',borderRadius:'8px',fontSize:'12px',fontWeight:700,cursor:'pointer'}}>＋ 재고 등록</button>
@@ -3911,7 +4007,7 @@ const StringingApp = ({ sport, uid }) => {
                                 </div>
                                 {lowList.length>0 && (
                                     <div style={{padding:'8px 14px',background:'#FEF2F2',fontSize:'12px',color:'#B91C1C',fontWeight:700,lineHeight:1.6}}>
-                                        주문 필요: {lowList.map(([k,n])=>`${n}(${stock[stockKey(k,n)]}개)`).join(', ')}
+                                        주문 필요: {lowList.map(([k,n])=>`${n}(${stock[stockKey(k,n)]}${stockCfg(stockKey(k,n)).m?'m':'개'})`).join(', ')}
                                     </div>
                                 )}
                                 <div style={{display:'flex',gap:'6px',padding:'10px 14px'}}>
